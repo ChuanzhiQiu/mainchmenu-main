@@ -200,9 +200,11 @@
                     Guardar Categoría
                 </button>
             </form>
-            <div class="md:col-span-2 flex flex-wrap gap-2 content-start">
+            <div id="lista-categorias-chips" class="md:col-span-2 flex flex-wrap gap-2 content-start">
                 {% for cat in categorias %}
-                <span class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold" id="chip-categoria-{{ cat.id }}">
+                <span class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold" id="chip-categoria-{{ cat.id }}" data-cat-id="{{ cat.id }}">
+                    <button type="button" class="btn-mover-cat-izq text-slate-400 hover:text-slate-700 transition disabled:opacity-30" data-id="{{ cat.id }}" title="Mover a la izquierda" aria-label="Mover {{ cat.nombre }} a la izquierda">←</button>
+                    <button type="button" class="btn-mover-cat-der text-slate-400 hover:text-slate-700 transition disabled:opacity-30" data-id="{{ cat.id }}" title="Mover a la derecha" aria-label="Mover {{ cat.nombre }} a la derecha">→</button>
                     {{ cat.nombre }}
                     <button type="button" class="btn-editar-categoria text-slate-400 hover:text-indigo-600 transition" data-id="{{ cat.id }}" data-nombre="{{ cat.nombre }}" data-orden="{{ cat.orden }}" title="Editar">
                         <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
@@ -243,9 +245,15 @@
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-sm">
                     {% for plato in platos %}
-                    <tr class="hover:bg-slate-50/80 transition-colors cv-auto-row" id="fila-plato-{{ plato.id }}">
+                    <tr class="hover:bg-slate-50/80 transition-colors cv-auto-row{% if not plato.activo %} opacity-60{% endif %}" id="fila-plato-{{ plato.id }}" data-activo="{{ plato.activo|yesno:'true,false' }}">
                         <td class="py-3.5 px-6 font-mono text-xs text-slate-400">#{{ plato.id }}</td>
-                        <td class="py-3.5 px-6 font-bold text-slate-900">{{ plato.nombre }}</td>
+                        <td class="py-3.5 px-6 font-bold text-slate-900">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                {% if plato.numero_carta %}<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] leading-none">#{{ plato.numero_carta }}</span>{% endif %}
+                                <span>{{ plato.nombre }}</span>
+                                <span class="archivado-pill px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-500 text-[10px] font-semibold{% if plato.activo %} hidden{% endif %}">Archivado</span>
+                            </div>
+                        </td>
                         <td class="py-3.5 px-6 font-black text-emerald-600">${{ plato.valor|intdot }}</td>
                         <td class="py-3.5 px-6 space-y-1">
                             {% if modulos.inventario %}
@@ -266,10 +274,15 @@
                             {% endif %}
                         </td>
                         <td class="py-3.5 px-6 text-right space-x-1">
-                            <button class="btn-editar inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
-                                    data-id="{{ plato.id }}" data-nombre="{{ plato.nombre }}" data-valor="{{ plato.valor }}" data-categoria="{{ plato.categoria_id|default:'' }}">
+                            <button class="btn-editar btn-editar-plato inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+                                    data-id="{{ plato.id }}" data-nombre="{{ plato.nombre }}" data-valor="{{ plato.valor }}" data-categoria="{{ plato.categoria_id|default:'' }}" data-numero="{{ plato.numero_carta|default:'' }}" data-descripcion="{{ plato.descripcion|default:'' }}">
                                 <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
                                 <span>Editar</span>
+                            </button>
+                            <button type="button" class="btn-toggle-plato-activo inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 hover:bg-slate-200 text-slate-600 transition"
+                                    data-id="{{ plato.id }}" data-activo="{{ plato.activo|yesno:'true,false' }}">
+                                <i data-lucide="{% if plato.activo %}archive{% else %}rotate-ccw{% endif %}" class="w-3.5 h-3.5"></i>
+                                <span>{% if plato.activo %}Archivar{% else %}Activar{% endif %}</span>
                             </button>
                             <button class="btn-eliminar inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
                                     data-id="{{ plato.id }}" data-nombre="{{ plato.nombre }}">
@@ -531,6 +544,19 @@
                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500">
             </div>
 
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label for="plato-numero-carta" class="block text-xs font-bold text-slate-700 uppercase mb-1">N° de Carta</label>
+                    <input type="text" id="plato-numero-carta" name="numero_carta" maxlength="16" placeholder="Ej: 1, 3.1, 10.4"
+                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500">
+                </div>
+                <div>
+                    <label for="plato-descripcion" class="block text-xs font-bold text-slate-700 uppercase mb-1">Descripción</label>
+                    <input type="text" id="plato-descripcion" name="descripcion" placeholder="Ingredientes o detalle (desplegable en POS)"
+                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500">
+                </div>
+            </div>
+
             <div>
                 <label for="plato-categoria" class="block text-xs font-bold text-slate-700 uppercase mb-1">Categoría</label>
                 <select id="plato-categoria" name="categoria_id"
@@ -775,12 +801,84 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (data.success) {
                     const chip = document.getElementById(`chip-categoria-${btn.dataset.id}`);
                     if (chip) chip.remove();
+                    actualizarBotonesMoverCategorias();
                     if (window.showToast) window.showToast(data.message || 'Categoría eliminada.', 'success');
                 }
                 else { alert("Error: " + data.message); }
             });
         });
     });
+
+    // Reordenamiento de categorías por flechas, sin recargar la página.
+    const chipsCategorias = document.getElementById("lista-categorias-chips");
+    const reordenarCategoriasUrl = "{% url 'Menu:tenant_reordenar_categorias' restaurante.slug %}";
+
+    const actualizarBotonesMoverCategorias = () => {
+        if (!chipsCategorias) return;
+        const chips = Array.from(chipsCategorias.querySelectorAll("[data-cat-id]"));
+        chips.forEach((chip, idx) => {
+            const izq = chip.querySelector(".btn-mover-cat-izq");
+            const der = chip.querySelector(".btn-mover-cat-der");
+            if (izq) izq.disabled = idx === 0;
+            if (der) der.disabled = idx === chips.length - 1;
+        });
+    };
+
+    const persistirOrdenCategorias = async (ordenPrevio) => {
+        const chips = Array.from(chipsCategorias.querySelectorAll("[data-cat-id]"));
+        const ordenIds = chips.map(chip => parseInt(chip.dataset.catId, 10));
+        try {
+            const resp = await fetch(reordenarCategoriasUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                body: JSON.stringify({ orden_ids: ordenIds })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success) {
+                throw new Error(data.message || "No se pudo guardar el orden de categorías.");
+            }
+            if (window.showToast) window.showToast("Orden de categorías actualizado.", "success");
+        } catch (err) {
+            ordenPrevio.forEach(catId => {
+                const chip = chipsCategorias.querySelector(`[data-cat-id="${catId}"]`);
+                if (chip) chipsCategorias.appendChild(chip);
+            });
+            actualizarBotonesMoverCategorias();
+            if (window.showToast) {
+                window.showToast(err.message || "Error al reordenar categorías.", "error");
+            }
+        }
+    };
+
+    if (chipsCategorias) {
+        actualizarBotonesMoverCategorias();
+        chipsCategorias.addEventListener("click", (e) => {
+            const btn = e.target.closest(".btn-mover-cat-izq, .btn-mover-cat-der");
+            if (!btn) return;
+            const chip = btn.closest("[data-cat-id]");
+            if (!chip) return;
+
+            const parent = chip.parentElement;
+            const moverIzquierda = btn.classList.contains("btn-mover-cat-izq");
+            const sibling = moverIzquierda ? chip.previousElementSibling : chip.nextElementSibling;
+            if (!sibling || !sibling.matches("[data-cat-id]")) return;
+
+            const ordenPrevio = Array.from(parent.querySelectorAll("[data-cat-id]"))
+                .map(el => parseInt(el.dataset.catId, 10));
+
+            if (moverIzquierda) {
+                if (typeof parent.moveBefore === "function") parent.moveBefore(chip, sibling);
+                else parent.insertBefore(chip, sibling);
+            } else {
+                const ref = sibling.nextElementSibling;
+                if (typeof parent.moveBefore === "function") parent.moveBefore(chip, ref);
+                else parent.insertBefore(chip, ref);
+            }
+
+            actualizarBotonesMoverCategorias();
+            persistirOrdenCategorias(ordenPrevio);
+        });
+    }
 
     /** 1. GESTIÓN DE ESCANDALLOS / RECETAS **/
     const modalReceta = document.getElementById("modal-receta");
@@ -1038,22 +1136,28 @@ document.addEventListener("DOMContentLoaded", () => {
     const platoNombreInput = document.getElementById("plato-nombre");
     const platoValorInput = document.getElementById("plato-valor");
     const platoCategoriaSelect = document.getElementById("plato-categoria");
+    const platoNumeroCartaInput = document.getElementById("plato-numero-carta");
+    const platoDescripcionInput = document.getElementById("plato-descripcion");
 
     document.getElementById("btn-crear-plato").addEventListener("click", () => {
         modalTituloPlato.textContent = "Crear Nuevo Plato";
         formPlato.reset();
         platoIdInput.value = "";
         platoCategoriaSelect.value = "";
+        if (platoNumeroCartaInput) platoNumeroCartaInput.value = "";
+        if (platoDescripcionInput) platoDescripcionInput.value = "";
         modalPlato.classList.remove("hidden");
     });
 
-    document.querySelectorAll(".btn-editar").forEach(btn => {
+    document.querySelectorAll(".btn-editar-plato").forEach(btn => {
         btn.addEventListener("click", () => {
             modalTituloPlato.textContent = "Editar Plato";
             platoIdInput.value = btn.dataset.id;
             platoNombreInput.value = btn.dataset.nombre;
             platoValorInput.value = btn.dataset.valor;
             platoCategoriaSelect.value = btn.dataset.categoria || "";
+            if (platoNumeroCartaInput) platoNumeroCartaInput.value = btn.dataset.numero || "";
+            if (platoDescripcionInput) platoDescripcionInput.value = btn.dataset.descripcion || "";
             modalPlato.classList.remove("hidden");
         });
     });
@@ -1080,8 +1184,47 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     });
 
+    // Activar / archivar plato en caliente, sin recargar la página.
+    document.querySelectorAll(".btn-toggle-plato-activo").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const platoId = btn.dataset.id;
+            btn.disabled = true;
+            try {
+                const resp = await fetch("{% url 'Menu:tenant_toggle_plato_activo' restaurante.slug %}", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                    body: JSON.stringify({ id: platoId })
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok || !data.success) {
+                    throw new Error(data.message || "No se pudo actualizar el estado del plato.");
+                }
 
-    /** 3. SECCIÓN MENÚS COMBOS **/
+                const activo = !!data.activo;
+                btn.dataset.activo = activo ? "true" : "false";
+                const label = btn.querySelector("span");
+                if (label) label.textContent = activo ? "Archivar" : "Activar";
+
+                const fila = document.getElementById(`fila-plato-${platoId}`);
+                if (fila) {
+                    fila.dataset.activo = activo ? "true" : "false";
+                    fila.classList.toggle("opacity-60", !activo);
+                    const pill = fila.querySelector(".archivado-pill");
+                    if (pill) pill.classList.toggle("hidden", activo);
+                }
+
+                if (window.showToast) {
+                    window.showToast(data.message || "Estado del plato actualizado.", "success");
+                }
+            } catch (err) {
+                if (window.showToast) {
+                    window.showToast(err.message || "Error al actualizar el plato.", "error");
+                }
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
     const modalMenu = document.getElementById("modal-menu");
     const formMenu = document.getElementById("form-menu");
     const listaPlatos = document.getElementById("lista-platos");

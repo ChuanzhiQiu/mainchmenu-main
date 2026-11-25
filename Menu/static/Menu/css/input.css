@@ -34,3 +34,52 @@
     contain: layout style paint;
   }
 }
+
+/* POS: layout 3/4 catálogo + 1/4 carrito con tarjetas compactas. */
+.pos-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .pos-grid {
+    grid-template-columns: minmax(0, 3fr) minmax(275px, 1fr);
+  }
+}
+
+@media (min-width: 1280px) {
+  .pos-grid {
+    grid-template-columns: minmax(0, 3fr) minmax(300px, 1fr);
+  }
+}
+
+.pos-cart-scroll {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.dish-desc > summary {
+  list-style: none;
+}
+
+.dish-desc > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dish-desc[open] > summary .dish-chevron {
+  transform: rotate(180deg);
+}
+
+.cat-drag-handle {
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cat-dragging,
+.cat-dragging * {
+  cursor: grabbing !important;
+}

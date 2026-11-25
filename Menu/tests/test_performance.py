@@ -20,7 +20,7 @@ from django.test.utils import CaptureQueriesContext
 from django.db import connection
 from rest_framework.test import APIClient
 
-from Menu.models import Cajero, Orden, OrdenItem, Plato, Restaurante, TurnoCaja
+from Menu.models import Cajero, Categoria, Orden, OrdenItem, Plato, Restaurante, TurnoCaja
 
 
 class PerformanceBaseTestCase(TestCase):
@@ -308,7 +308,7 @@ class DeliveryAndAssetHygieneTests(PerformanceBaseTestCase):
                 html = resp.content.decode("utf-8")
                 for cdn in self.CDN_MARKS:
                     self.assertNotIn(cdn, html, f"CDN externo en {ruta}: {cdn}")
-                self.assertIn("app.v1.min.css", html)
+                self.assertIn("app.v2.min.css", html)
                 self.assertIn("defer", html)
 
     def test_13_higiene_de_plantillas_activas(self):
@@ -325,3 +325,75 @@ class DeliveryAndAssetHygieneTests(PerformanceBaseTestCase):
 
         inicio = (base / "inicio.html").read_text(encoding="utf-8")
         self.assertNotIn("animate-pulse", inicio)
+
+
+class PosCatalogQueryCostTests(PerformanceBaseTestCase):
+    """El catálogo POS agrupado por categoría no debe generar N+1."""
+
+    def _get_pos(self):
+        return self.client.get(f"/r/{self.tenant.slug}/pos/")
+
+    def test_14_pos_catalogo_costo_de_consultas_constante(self):
+        # Calentamiento de caches de middleware/sesión.
+        self._get_pos()
+
+        cat_a = Categoria.objects.create(restaurante=self.tenant, nombre="Cat A", orden=0)
+        cat_b = Categoria.objects.create(restaurante=self.tenant, nombre="Cat B", orden=1)
+        Plato.objects.create(
+            restaurante=self.tenant, nombre="Plato A1",
+            valor=Decimal("1000.00"), categoria=cat_a, numero_carta="1",
+        )
+        Plato.objects.create(
+            restaurante=self.tenant, nombre="Plato B1",
+            valor=Decimal("2000.00"), categoria=cat_b, numero_carta="2",
+        )
+
+        with CaptureQueriesContext(connection) as consultas_pequenas:
+            resp_pequena = self._get_pos()
+        self.assertEqual(resp_pequena.status_code, 200)
+
+        # Agrega 10 platos más repartidos en 3 categorías nuevas.
+        for idx in range(3):
+            cat = Categoria.objects.create(
+                restaurante=self.tenant, nombre=f"Cat Extra {idx}", orden=10 + idx
+            )
+            for sub in range(3):
+                Plato.objects.create(
+                    restaurante=self.tenant,
+                    nombre=f"Plato Extra {idx}-{sub}",
+                    valor=Decimal("1500.00"),
+                    categoria=cat,
+                    numero_carta=f"{idx + 3}.{sub + 1}",
+                )
+        Plato.objects.create(
+            restaurante=self.tenant, nombre="Plato B2",
+            valor=Decimal("2500.00"), categoria=cat_b, numero_carta="3.10",
+        )
+
+        with CaptureQueriesContext(connection) as consultas_grandes:
+            resp_grande = self._get_pos()
+        self.assertEqual(resp_grande.status_code, 200)
+
+        self.assertEqual(
+            len(consultas_pequenas),
+            len(consultas_grandes),
+            "El catálogo POS no debe escalar consultas con la cantidad de platos/categorías.",
+        )
+
+    def test_15_bundle_css_versionado_es_inmutable(self):
+        from django.conf import settings
+        from django.contrib.staticfiles import finders
+
+        resp = self._get_pos()
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Menu/css/app.v2.min.css", resp.content.decode("utf-8"))
+
+        # El archivo compilado existe y la política WhiteNoise lo marca inmutable.
+        self.assertIsNotNone(finders.find("Menu/css/app.v2.min.css"))
+        self.assertTrue(
+            settings.WHITENOISE_IMMUTABLE_FILE_TEST(None, "Menu/css/app.v2.min.css")
+        )
+        self.assertFalse(
+            settings.WHITENOISE_IMMUTABLE_FILE_TEST(None, "Menu/css/input.css")
+        )
+        self.assertEqual(settings.WHITENOISE_MAX_AGE, 31536000)

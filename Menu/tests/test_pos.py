@@ -4,7 +4,7 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from unittest.mock import patch
 from django.contrib.auth.models import User
-from Menu.models import Plato, Menu, Orden, OrdenItem, Insumo, RecetaItem, MovimientoStock, Restaurante, PlatoPrecioCanal
+from Menu.models import Plato, Menu, Orden, OrdenItem, Insumo, RecetaItem, MovimientoStock, Restaurante, PlatoPrecioCanal, Categoria
 from Menu.utils import (
     imprimir_comanda,
     format_ticket_text,
@@ -881,3 +881,236 @@ class MultiTenancyAndDeliveryIntegrationTests(TestCase):
 
 
 
+
+
+class PosCatalogPhase2UiTests(TestCase):
+    """POS 3/4-1/4: agrupación por categoría, tarjetas compactas y orden editable."""
+
+    def setUp(self):
+        self.client = Client()
+        self.tenant = Restaurante.objects.create(
+            nombre="POS Fase 2", slug="pos-fase-2"
+        )
+        self.otro = Restaurante.objects.create(
+            nombre="POS Fase 2 Otro", slug="pos-fase-2-otro"
+        )
+        self.admin = User.objects.create_superuser(
+            username="pos_fase2_admin", password="password123", email="pos2@test.cl"
+        )
+        self.client.login(username="pos_fase2_admin", password="password123")
+        self._activar_tenant(self.client, self.tenant)
+
+    def _activar_tenant(self, cliente, tenant):
+        session = cliente.session
+        session["restaurante_id"] = tenant.id
+        session["active_tenant_slug"] = tenant.slug
+        session.save()
+
+    def _pos_url(self, tenant=None):
+        tenant = tenant or self.tenant
+        return f"/r/{tenant.slug}/pos/"
+
+    def test_pos_agrupa_por_categoria_y_ordena_numero_carta_natural(self):
+        cat_fondos = Categoria.objects.create(
+            restaurante=self.tenant, nombre="CatFondos", orden=1
+        )
+        cat_entradas = Categoria.objects.create(
+            restaurante=self.tenant, nombre="CatEntradas", orden=2
+        )
+        Plato.objects.create(
+            restaurante=self.tenant,
+            nombre="Plato Entrada",
+            valor=Decimal("1000.00"),
+            categoria=cat_entradas,
+            numero_carta="0",
+        )
+
+        codigos = ["1", "2", "3.1", "3.2", "3.3", "3.4", "3.10", "9", "10.1", "10.4", ""]
+        for code in codigos:
+            Plato.objects.create(
+                restaurante=self.tenant,
+                nombre=f"Plato {code}" if code else "Plato Zeta",
+                valor=Decimal("1500.00"),
+                categoria=cat_fondos,
+                numero_carta=code,
+            )
+        Plato.objects.create(
+            restaurante=self.tenant,
+            nombre="Plato Archivado Oculto",
+            valor=Decimal("9999.00"),
+            categoria=cat_fondos,
+            numero_carta="99",
+            activo=False,
+        )
+
+        resp = self.client.get(self._pos_url())
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+
+        # Categoria.orden manda: CatFondos (1) antes que CatEntradas (2).
+        self.assertLess(html.find("CatFondos"), html.find("CatEntradas"))
+
+        nombres_esperados = [f"Plato {c}" for c in codigos if c] + ["Plato Zeta"]
+        posiciones = [html.find(nombre) for nombre in nombres_esperados]
+        self.assertTrue(all(pos >= 0 for pos in posiciones), posiciones)
+        self.assertEqual(posiciones, sorted(posiciones), "Orden natural de N° de carta incorrecto")
+        self.assertNotIn("Plato Archivado Oculto", html)
+
+    def test_pos_renderiza_descripcion_layout_y_control_solo_admin(self):
+        cat = Categoria.objects.create(
+            restaurante=self.tenant, nombre="CatDetalle", orden=0
+        )
+        Plato.objects.create(
+            restaurante=self.tenant,
+            nombre="Plato Detalle",
+            valor=Decimal("4500.00"),
+            categoria=cat,
+            numero_carta="3.1",
+            descripcion="Queso derretido y tomate",
+        )
+
+        resp = self.client.get(self._pos_url())
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'class="pos-grid"')
+        self.assertContains(resp, '<details class="dish-desc')
+        self.assertContains(resp, "Queso derretido y tomate")
+        self.assertContains(resp, f'data-category-id="{cat.id}"')
+        self.assertContains(resp, 'data-numero="3.1"')
+        self.assertContains(resp, 'id="btn-ordenar-categorias"')
+        self.assertContains(resp, 'id="tabs-categorias"')
+
+        cajero_user = User.objects.create_user(
+            username="pos_fase2_cajero", password="password123"
+        )
+        cliente_cajero = Client()
+        cliente_cajero.login(username=cajero_user.username, password="password123")
+        self._activar_tenant(cliente_cajero, self.tenant)
+
+        resp_cajero = cliente_cajero.get(self._pos_url())
+        self.assertEqual(resp_cajero.status_code, 200)
+        self.assertNotContains(resp_cajero, 'id="btn-ordenar-categorias"')
+
+    def test_reordenar_categorias_admin_actualiza_pos_y_aisla_tenant(self):
+        cat_uno = Categoria.objects.create(
+            restaurante=self.tenant, nombre="CatUno", orden=0
+        )
+        cat_dos = Categoria.objects.create(
+            restaurante=self.tenant, nombre="CatDos", orden=1
+        )
+        Plato.objects.create(
+            restaurante=self.tenant, nombre="Plato Uno", valor=Decimal("1000.00"),
+            categoria=cat_uno, numero_carta="1",
+        )
+        Plato.objects.create(
+            restaurante=self.tenant, nombre="Plato Dos", valor=Decimal("2000.00"),
+            categoria=cat_dos, numero_carta="2",
+        )
+
+        url = f"/r/{self.tenant.slug}/categoria/reordenar/"
+        resp = self.client.post(
+            url,
+            data=json.dumps({"orden_ids": [cat_dos.id, cat_uno.id]}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertTrue(resp.json()["success"])
+
+        cat_uno.refresh_from_db()
+        cat_dos.refresh_from_db()
+        self.assertEqual(cat_dos.orden, 0)
+        self.assertEqual(cat_uno.orden, 1)
+
+        html = self.client.get(self._pos_url()).content.decode("utf-8")
+        self.assertLess(html.find("CatDos"), html.find("CatUno"))
+
+        # Un cajero (no staff) no puede reordenar categorías.
+        cajero_user = User.objects.create_user(
+            username="pos_fase2_cajero_reorder", password="password123"
+        )
+        cliente_cajero = Client()
+        cliente_cajero.login(username=cajero_user.username, password="password123")
+        self._activar_tenant(cliente_cajero, self.tenant)
+        resp_cajero = cliente_cajero.post(
+            url,
+            data=json.dumps({"orden_ids": [cat_uno.id]}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_cajero.status_code, 403)
+
+        # IDs de otro tenant son rechazados sin mutar el otro restaurante.
+        cat_ajena = Categoria.objects.create(
+            restaurante=self.otro, nombre="CatAjena", orden=7
+        )
+        resp_cross = self.client.post(
+            url,
+            data=json.dumps({"orden_ids": [cat_ajena.id]}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_cross.status_code, 400)
+        cat_ajena.refresh_from_db()
+        self.assertEqual(cat_ajena.orden, 7)
+
+    def test_guardar_plato_valida_numero_carta_y_toggle_activo(self):
+        cat = Categoria.objects.create(
+            restaurante=self.tenant, nombre="CatCarta", orden=0
+        )
+        url_guardar = f"/r/{self.tenant.slug}/plato/guardar/"
+
+        resp = self.client.post(
+            url_guardar,
+            data={
+                "nombre": "Plato Carta 3.1",
+                "valor": "7000",
+                "categoria_id": cat.id,
+                "numero_carta": "3.1",
+                "descripcion": "Con papas fritas",
+            },
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertTrue(resp.json()["success"])
+
+        plato = Plato.all_objects.get(
+            restaurante=self.tenant, nombre="Plato Carta 3.1"
+        )
+        self.assertEqual(plato.numero_carta, "3.1")
+        self.assertEqual(plato.descripcion, "Con papas fritas")
+
+        resp_invalido = self.client.post(
+            url_guardar,
+            data={
+                "nombre": "Plato Carta Invalida",
+                "valor": "5000",
+                "categoria_id": cat.id,
+                "numero_carta": "abc",
+            },
+        )
+        self.assertEqual(resp_invalido.status_code, 400)
+        self.assertFalse(
+            Plato.all_objects.filter(
+                restaurante=self.tenant, nombre="Plato Carta Invalida"
+            ).exists()
+        )
+
+        url_toggle = f"/r/{self.tenant.slug}/plato/toggle-activo/"
+        resp_toggle = self.client.post(
+            url_toggle,
+            data=json.dumps({"id": plato.id}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_toggle.status_code, 200, resp_toggle.content)
+        self.assertFalse(resp_toggle.json()["activo"])
+        plato.refresh_from_db()
+        self.assertFalse(plato.activo)
+
+        # Aislamiento: no se puede togglear un plato de otro tenant.
+        plato_ajeno = Plato.objects.create(
+            restaurante=self.otro, nombre="Plato Ajeno", valor=Decimal("3000.00")
+        )
+        resp_cross = self.client.post(
+            url_toggle,
+            data=json.dumps({"id": plato_ajeno.id}),
+            content_type="application/json",
+        )
+        self.assertEqual(resp_cross.status_code, 404)
+        plato_ajeno.refresh_from_db()
+        self.assertTrue(plato_ajeno.activo)

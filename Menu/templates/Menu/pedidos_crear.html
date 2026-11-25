@@ -3,222 +3,236 @@
 {% load formato %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+<div class="w-full max-w-[1680px] mx-auto px-3 sm:px-4 lg:px-5 py-3">
     {% if modulos.cajeros %}
     {% include "Menu/modal_cajero.html" %}
     {% endif %}
 
-    <!-- Top POS Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-slate-200 mb-6 gap-3">
-        <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-sm">
-                <i data-lucide="shopping-cart" class="w-5 h-5"></i>
+    <!-- Barra superior compacta de una línea -->
+    <div class="flex items-center justify-between gap-3 pb-2 border-b border-slate-200 mb-3">
+        <div class="flex items-center gap-2 min-w-0">
+            <div class="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center shadow-sm shrink-0">
+                <i data-lucide="shopping-cart" class="w-4 h-4"></i>
             </div>
-            <div>
-                <h1 class="text-2xl font-extrabold text-slate-900 tracking-tight">Punto de Venta (POS)</h1>
-                <p class="text-xs text-slate-500">Toma de pedidos rápida, selección de platos y combos en tiempo real.</p>
-            </div>
+            <h1 class="text-lg font-extrabold text-slate-900 tracking-tight truncate">Punto de Venta (POS)</h1>
         </div>
-        <div class="flex items-center gap-2">
-            <button type="button" id="btn-cobrar-orden" onclick="abrirModalCobro()"
-                    class="inline-flex items-center gap-1.5 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs rounded-lg transition shadow-sm">
-                <i data-lucide="banknote" class="w-4 h-4"></i>
-                <span>Cobrar Orden</span>
-            </button>
-        </div>
+        <button type="button" id="btn-cobrar-orden" onclick="abrirModalCobro()"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs rounded-lg transition shadow-sm shrink-0">
+            <i data-lucide="banknote" class="w-3.5 h-3.5"></i>
+            <span>Cobrar Orden</span>
+        </button>
     </div>
 
-    <!-- Dual-Panel Grid Layout -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <!-- Layout 3/4 catálogo + 1/4 carrito -->
+    <div class="pos-grid">
 
         <!-- ================================================================= -->
-        <!-- PANEL IZQUIERDO: CATÁLOGO DE PLATOS Y COMBOS (Columnas 1-7/8)      -->
+        <!-- PANEL IZQUIERDO: CATÁLOGO DE PLATOS Y COMBOS                       -->
         <!-- ================================================================= -->
-        <div class="lg:col-span-7 xl:col-span-8 space-y-4">
-            
-            <!-- Barra de Búsqueda y Pestañas de Categoría -->
-            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
-                <!-- Buscador por texto -->
-                <div class="relative w-full">
-                    <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                        <i data-lucide="search" class="w-4 h-4"></i>
+        <div class="min-w-0 space-y-3">
+
+            <!-- Búsqueda + filtros de categoría -->
+            <div class="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm space-y-2">
+                <div class="flex items-center gap-2">
+                    <div class="relative flex-1 min-w-0">
+                        <div class="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-slate-400">
+                            <i data-lucide="search" class="w-3.5 h-3.5"></i>
+                        </div>
+                        <input type="text"
+                               id="buscador"
+                               autocomplete="off"
+                               placeholder="Buscar por nombre o #código (ej. 3, 3.2, pollo)..."
+                               class="w-full pl-8 pr-8 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
+                        <button type="button"
+                                id="btn-limpiar-buscador"
+                                class="hidden absolute inset-y-0 right-0 px-2.5 flex items-center text-slate-400 hover:text-slate-700 text-base leading-none"
+                                aria-label="Limpiar búsqueda">&times;</button>
                     </div>
-                    <input type="text" 
-                           id="buscador" 
-                           placeholder="Buscar por nombre de plato o combo..." 
-                           class="w-full pl-10 pr-4 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
+                    {% if es_admin %}
+                    <button type="button"
+                            id="btn-ordenar-categorias"
+                            class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition"
+                            title="Ordenar filtros de categoría">
+                        <i data-lucide="arrow-up-down" class="w-3.5 h-3.5"></i>
+                        <span>Ordenar filtros</span>
+                    </button>
+                    {% endif %}
                 </div>
 
-                <!-- Pestañas de Filtro Rápido -->
-                <div class="flex items-center gap-1.5 overflow-x-auto pb-1 text-xs font-semibold scrollbar-thin">
-                    <button type="button" class="tab-btn px-3 py-1.5 rounded-lg transition-colors bg-slate-900 text-white" data-category="todos">
-                        Todos
-                    </button>
-                    <button type="button" class="tab-btn px-3 py-1.5 rounded-lg transition-colors bg-slate-100 text-slate-700 hover:bg-slate-200" data-category="combos">
-                        Combos / Promos
-                    </button>
+                <div id="tabs-categorias" class="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                    <button type="button"
+                            class="tab-btn px-2.5 py-1 rounded-lg transition-colors bg-slate-900 text-white"
+                            data-category-id="todos"
+                            aria-pressed="true">Todos</button>
                     {% for cat in categorias %}
-                    <button type="button" class="tab-btn px-3 py-1.5 rounded-lg transition-colors bg-slate-100 text-slate-700 hover:bg-slate-200" data-category="{{ cat.nombre }}">
-                        {{ cat.nombre }}
-                    </button>
+                    <button type="button"
+                            class="tab-btn px-2.5 py-1 rounded-lg transition-colors bg-slate-100 text-slate-700 hover:bg-slate-200"
+                            data-category-id="{{ cat.id }}"
+                            data-cat-id="{{ cat.id }}"
+                            aria-pressed="false">{{ cat.nombre }} <span class="opacity-70 font-normal">({{ cat.total_platos }})</span></button>
                     {% endfor %}
+                    <button type="button"
+                            class="tab-btn px-2.5 py-1 rounded-lg transition-colors bg-slate-100 text-slate-700 hover:bg-slate-200"
+                            data-category-id="combos"
+                            aria-pressed="false">Combos / Promos <span id="combo-filter-count" class="opacity-70 font-normal"></span></button>
                 </div>
             </div>
 
-            <!-- Catálogo de Platos y Menús (Combos) -->
-            <div id="catalogo-container" class="space-y-6">
-
-                <!-- Sección: Combos y Promociones (menus_por_letra) -->
-                {% if menus_por_letra %}
-                <div class="category-block" data-section="combos">
-                    <div class="flex items-center gap-2 mb-3">
-                        <span class="p-1 rounded bg-indigo-100 text-indigo-700 font-bold text-xs uppercase tracking-wider flex items-center gap-1">
-                            <i data-lucide="tag" class="w-3.5 h-3.5"></i>
-                            Combos & Menús
-                        </span>
+            <!-- Catálogo agrupado por categoría -->
+            <div id="catalogo-categorias" class="space-y-4">
+                {% for grupo in platos_por_categoria %}
+                <section class="category-group space-y-2" data-category-id="{{ grupo.id }}">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-extrabold uppercase tracking-wider text-slate-700">{{ grupo.nombre }}</span>
+                        <span class="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 font-bold text-[10px] leading-none">{{ grupo.platos|length }}</span>
                         <div class="flex-1 h-px bg-slate-200"></div>
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                    <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2 items-start">
+                        {% for plato in grupo.platos %}
+                        <div class="item-card px-2.5 py-2 rounded-lg border border-slate-200 bg-white hover:border-amber-400 hover:bg-amber-50/30 transition-colors cursor-pointer select-none flex flex-col"
+                             data-type="plato"
+                             data-id="{{ plato.id }}"
+                             data-nombre="{{ plato.nombre }}"
+                             data-precio="{{ plato.valor }}"
+                             data-category-id="{{ plato.categoria_id|default:'sin-categoria' }}"
+                             data-numero="{{ plato.numero_carta|default:'' }}">
+                            <div class="flex items-start justify-between gap-1.5">
+                                <div class="min-w-0 flex-1 text-xs font-bold text-slate-900 leading-snug break-words">
+                                    {% if plato.numero_carta %}<span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] leading-none align-middle">#{{ plato.numero_carta }}</span>{% endif %}{{ plato.nombre }}
+                                </div>
+                                <div class="shrink-0 flex flex-col items-end gap-0.5">
+                                    <span class="font-mono font-bold text-amber-700 text-xs">${{ plato.valor|intdot }}</span>
+                                    <span class="card-qty-badge hidden px-1.5 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] leading-none"></span>
+                                </div>
+                            </div>
+                            {% if plato.descripcion %}
+                            <details class="dish-desc mt-1.5 pt-1 border-t border-slate-100">
+                                <summary class="text-[11px] text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer select-none">
+                                    <svg class="dish-chevron w-3 h-3 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                    <span>Detalle</span>
+                                </summary>
+                                <p class="mt-1 text-[11px] text-slate-600 leading-snug">{{ plato.descripcion }}</p>
+                            </details>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+                </section>
+                {% endfor %}
+
+                {% if menus_por_letra %}
+                <section class="category-block space-y-2" data-section="combos" data-category-id="combos">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-extrabold uppercase tracking-wider text-indigo-700">Combos / Promos</span>
+                        <div class="flex-1 h-px bg-indigo-100"></div>
+                    </div>
+
+                    <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2 items-start">
                         {% for letra, menus in menus_por_letra.items %}
                             {% for menu in menus %}
-                                <div class="item-card bg-white p-3.5 rounded-xl border border-indigo-100 shadow-sm hover:border-indigo-300 hover:shadow-md transition flex flex-col justify-between cursor-pointer group"
-                                     data-type="menu"
-                                     data-id="{{ menu.id }}"
-                                     data-nombre="{{ menu.nombre }}"
-                                     data-precio="{{ menu.precio_menus }}"
-                                     data-category="combos">
-                                    <div>
-                                        <div class="flex items-start justify-between gap-1 mb-1">
-                                            <span class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">Combo</span>
-                                            <span class="text-sm font-extrabold text-indigo-700 font-mono">${{ menu.precio_menus|intdot }}</span>
-                                        </div>
-                                        <h4 class="font-bold text-slate-900 text-sm group-hover:text-indigo-600 transition leading-snug">{{ menu.nombre }}</h4>
-                                        {% if menu.platos.all %}
-                                            <p class="text-[11px] text-slate-500 mt-1 line-clamp-2">
-                                                {% for p in menu.platos.all %}{{ p.nombre }}{% if not forloop.last %}, {% endif %}{% endfor %}
-                                            </p>
-                                        {% endif %}
+                            <div class="item-card px-2.5 py-2 rounded-lg border border-indigo-200 bg-white hover:border-indigo-400 hover:bg-indigo-50/30 transition-colors cursor-pointer select-none flex flex-col"
+                                 data-type="menu"
+                                 data-id="{{ menu.id }}"
+                                 data-nombre="{{ menu.nombre }}"
+                                 data-precio="{{ menu.precio_menus }}"
+                                 data-category-id="combos"
+                                 data-numero="">
+                                <div class="flex items-start justify-between gap-1.5">
+                                    <div class="min-w-0 flex-1 text-xs font-bold text-slate-900 leading-snug break-words">
+                                        <span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-bold text-[10px] uppercase leading-none align-middle">Combo</span>{{ menu.nombre }}
                                     </div>
-                                    <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
-                                        <span class="text-[11px] text-slate-400">Clic para agregar</span>
-                                        <button type="button" class="btn-add-item p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white transition">
-                                            <i data-lucide="plus" class="w-4 h-4"></i>
-                                        </button>
+                                    <div class="shrink-0 flex flex-col items-end gap-0.5">
+                                        <span class="font-mono font-bold text-indigo-700 text-xs">${{ menu.precio_menus|intdot }}</span>
+                                        <span class="card-qty-badge hidden px-1.5 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] leading-none"></span>
                                     </div>
                                 </div>
+                                <details class="dish-desc mt-1.5 pt-1 border-t border-slate-100">
+                                    <summary class="text-[11px] text-slate-500 hover:text-slate-800 flex items-center gap-1 cursor-pointer select-none">
+                                        <svg class="dish-chevron w-3 h-3 shrink-0 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                        <span>Detalle</span>
+                                    </summary>
+                                    <p class="mt-1 text-[11px] text-slate-600 leading-snug">{% if menu.descripcion %}{{ menu.descripcion }}{% else %}{% for p in menu.platos.all %}{{ p.nombre }}{% if not forloop.last %}, {% endif %}{% endfor %}{% endif %}</p>
+                                </details>
+                            </div>
                             {% endfor %}
                         {% endfor %}
                     </div>
+                </section>
+                {% endif %}
+
+                <div id="catalogo-vacio" class="hidden bg-white p-8 text-center rounded-xl border border-dashed border-slate-300">
+                    <i data-lucide="search-x" class="w-8 h-8 text-slate-400 mx-auto mb-2"></i>
+                    <p class="text-sm font-bold text-slate-700">Sin resultados</p>
+                    <p class="text-xs text-slate-500 mt-1">Prueba con otro nombre, código o categoría.</p>
+                </div>
+
+                {% if not platos_por_categoria and not menus_por_letra %}
+                <!-- Caso borde: Catálogo vacío -->
+                <div class="bg-white p-12 text-center rounded-xl border border-dashed border-slate-300">
+                    <i data-lucide="package-open" class="w-10 h-10 text-slate-400 mx-auto mb-2"></i>
+                    <h3 class="text-base font-bold text-slate-700">Catálogo Vacío</h3>
+                    <p class="text-xs text-slate-500 mt-1">No hay platos ni combos registrados en la base de datos.</p>
                 </div>
                 {% endif %}
-
-                <!-- Sección: Platos Individuales (platos_por_letra) -->
-                {% if platos_por_letra %}
-                <div class="category-block" data-section="platos">
-                    {% for letra, platos in platos_por_letra.items %}
-                        <div class="letter-group mb-6" data-letter="{{ letra }}">
-                            <div class="flex items-center gap-2 mb-3">
-                                <span class="w-6 h-6 rounded-full bg-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center">{{ letra }}</span>
-                                <div class="flex-1 h-px bg-slate-200"></div>
-                            </div>
-
-                            <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                                {% for plato in platos %}
-                                    <div class="item-card bg-white p-3.5 rounded-xl border border-slate-200 shadow-sm hover:border-amber-400 hover:shadow-md transition flex flex-col justify-between cursor-pointer group"
-                                         data-type="plato"
-                                         data-id="{{ plato.id }}"
-                                         data-nombre="{{ plato.nombre }}"
-                                         data-precio="{{ plato.valor }}"
-                                         data-category="{{ plato.categoria.nombre|default:'' }}">
-                                        <div>
-                                            <div class="flex items-start justify-between gap-1 mb-1">
-                                                <span class="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">Plato</span>
-                                                <span class="text-sm font-extrabold text-amber-600 font-mono">${{ plato.valor|intdot }}</span>
-                                            </div>
-                                            <h4 class="font-bold text-slate-900 text-sm group-hover:text-amber-600 transition leading-snug">{{ plato.nombre }}</h4>
-                                        </div>
-                                        <div class="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
-                                            <span class="text-[11px] text-slate-400">Clic para agregar</span>
-                                            <button type="button" class="btn-add-item p-1.5 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-600 hover:text-white transition">
-                                                <i data-lucide="plus" class="w-4 h-4"></i>
-                                            </button>
-                                        </div>
-                                    </div>
-                                {% endfor %}
-                            </div>
-                        </div>
-                    {% endfor %}
-                </div>
-                {% endif %}
-
-                {% if not platos_por_letra and not menus_por_letra %}
-                    <!-- Caso borde: Catálogo vacío -->
-                    <div class="bg-white p-12 text-center rounded-xl border border-dashed border-slate-300">
-                        <i data-lucide="package-open" class="w-10 h-10 text-slate-400 mx-auto mb-2"></i>
-                        <h3 class="text-base font-bold text-slate-700">Catálogo Vacío</h3>
-                        <p class="text-xs text-slate-500 mt-1">No hay platos ni combos registrados en la base de datos.</p>
-                    </div>
-                {% endif %}
-
             </div>
 
         </div>
 
         <!-- ================================================================= -->
-        <!-- PANEL DERECHO: RESUMEN DE LA ORDEN / CARRITO (Columnas 8-12)       -->
+        <!-- PANEL DERECHO: RESUMEN DE LA ORDEN / CARRITO                       -->
         <!-- ================================================================= -->
-        <div class="lg:col-span-5 xl:col-span-4">
-            <div id="panel-resumen-orden" class="bg-white rounded-2xl border border-slate-200 shadow-lg p-5 sticky top-20 space-y-4">
-                
+        <div class="min-w-0">
+            <div id="panel-resumen-orden" class="bg-white rounded-xl border border-slate-200 shadow-md p-3.5 sticky top-[4.5rem] max-h-[calc(100vh-5rem)] flex flex-col gap-2.5">
+
                 <!-- Encabezado del Carrito -->
-                <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <div class="flex items-center gap-2">
-                        <i data-lucide="receipt" class="w-5 h-5 text-amber-500"></i>
-                        <h2 class="text-base font-extrabold text-slate-900">Resumen de la Orden</h2>
+                <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+                    <div class="flex items-center gap-1.5">
+                        <i data-lucide="receipt" class="w-4 h-4 text-amber-500"></i>
+                        <h2 class="text-sm font-bold text-slate-900">Resumen de la Orden</h2>
                     </div>
-                    <button type="button" 
-                            id="borrar-todo" 
-                            class="text-xs font-semibold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2 py-1 rounded transition" 
+                    <button type="button"
+                            id="borrar-todo"
+                            class="text-[11px] font-semibold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-1.5 py-0.5 rounded transition"
                             title="Vaciar Carrito">
                         Vaciar
                     </button>
                 </div>
 
                 <!-- Formulario de Metadatos de la Orden -->
-                <form id="orden-form" method="POST" action="{% url 'Menu:crear_orden' %}" class="space-y-3">
+                <form id="orden-form" method="POST" action="{% url 'Menu:crear_orden' %}" class="flex-1 min-h-0 flex flex-col gap-2">
                     {% csrf_token %}
 
                     <!-- Cliente -->
                     <div>
-                        <label for="cliente" class="block text-xs font-bold text-slate-700 mb-1">
-                            Nombre del Cliente *
+                        <label for="cliente" class="block text-[11px] font-bold text-slate-700 mb-0.5">
+                            Cliente *
                         </label>
-                        <input type="text" 
-                               id="cliente" 
-                               name="cliente" 
-                               required 
-                               placeholder="Ej: Mesa 4, Juan Pérez..." 
-                               class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
+                        <input type="text"
+                               id="cliente"
+                               name="cliente"
+                               required
+                               placeholder="Ej: Mesa 4, Juan Pérez..."
+                               class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
                     </div>
 
-                    <!-- Canal de Venta y Tipo de Pago en Grid -->
-                    <div class="grid grid-cols-2 gap-2">
+                    <!-- Canal de Venta y Tipo de Pago -->
+                    <div class="grid grid-cols-2 gap-1.5">
                         <div>
-                            <label for="canal_venta" class="block text-xs font-bold text-slate-700 mb-1">
-                                Canal de Venta
+                            <label for="canal_venta" class="block text-[11px] font-bold text-slate-700 mb-0.5">
+                                Canal
                             </label>
-                            <select id="canal_venta" name="canal_venta" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            <select id="canal_venta" name="canal_venta" class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
                                 {% for canal, desc in canales_ventas %}
                                     <option value="{{ canal }}">{{ desc }}</option>
                                 {% endfor %}
                             </select>
                         </div>
                         <div>
-                            <label for="tipo_pago" class="block text-xs font-bold text-slate-700 mb-1">
-                                Tipo de Pago
+                            <label for="tipo_pago" class="block text-[11px] font-bold text-slate-700 mb-0.5">
+                                Pago
                             </label>
-                            <select id="tipo_pago" name="tipo_pago" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            <select id="tipo_pago" name="tipo_pago" class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
                                 {% for tipo, desc in tipos_pago %}
                                     <option value="{{ tipo }}">{{ desc }}</option>
                                 {% endfor %}
@@ -227,21 +241,21 @@
                     </div>
 
                     {% if modulos.salones_mesas %}
-                    <!-- Servicio en Salón: selector de Áreas y Mesas (opcional) -->
-                    <div class="grid grid-cols-2 gap-2">
+                    <!-- Servicio en Salón: Áreas y Mesas (opcional) -->
+                    <div class="grid grid-cols-2 gap-1.5">
                         <div>
-                            <label for="select-area" class="block text-xs font-bold text-slate-700 mb-1">
-                                Área (Salón)
+                            <label for="select-area" class="block text-[11px] font-bold text-slate-700 mb-0.5">
+                                Área
                             </label>
-                            <select id="select-area" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            <select id="select-area" class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
                                 <option value="">Sin área</option>
                             </select>
                         </div>
                         <div>
-                            <label for="select-mesa" class="block text-xs font-bold text-slate-700 mb-1">
+                            <label for="select-mesa" class="block text-[11px] font-bold text-slate-700 mb-0.5">
                                 Mesa
                             </label>
-                            <select id="select-mesa" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            <select id="select-mesa" class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
                                 <option value="">Sin mesa</option>
                             </select>
                         </div>
@@ -250,34 +264,31 @@
 
                     <!-- Descuento Monetario en Pesos CLP -->
                     <div>
-                        <div class="flex items-center justify-between mb-1">
-                            <label for="descuento" class="block text-xs font-bold text-slate-700">
-                                Descuento Aplicado (CLP $)
-                            </label>
-                            <span class="text-[10px] text-slate-400">Monto fijo en pesos</span>
-                        </div>
+                        <label for="descuento" class="block text-[11px] font-bold text-slate-700 mb-0.5">
+                            Desc. ($)
+                        </label>
                         <div class="relative rounded-lg shadow-sm">
-                            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 font-mono text-xs">
+                            <div class="absolute inset-y-0 left-0 pl-2 flex items-center pointer-events-none text-slate-400 font-mono text-[11px]">
                                 $
                             </div>
-                            <input type="number" 
-                                   id="descuento" 
-                                   name="descuento" 
-                                   min="0" 
-                                   step="100" 
-                                   value="0" 
-                                   placeholder="0" 
-                                   class="w-full pl-7 pr-3 py-1.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
+                            <input type="number"
+                                   id="descuento"
+                                   name="descuento"
+                                   min="0"
+                                   step="100"
+                                   value="0"
+                                   placeholder="0"
+                                   class="w-full pl-5 pr-2 py-1.5 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
                         </div>
                     </div>
 
                     <!-- Lista de Ítems Seleccionados en el Carrito -->
-                    <div class="pt-2">
-                        <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
+                    <div class="flex-1 min-h-0 flex flex-col">
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                             Ítems Seleccionados
                         </label>
-                        <div class="max-h-60 overflow-y-auto space-y-1.5 pr-1 divide-y divide-slate-100 scrollbar-thin" id="items-orden">
-                            <ul id="lista-platos-seleccionados" class="space-y-1.5">
+                        <div id="items-orden" class="flex-1 min-h-[100px] overflow-y-auto pos-cart-scroll pr-0.5 divide-y divide-slate-100">
+                            <ul id="lista-platos-seleccionados" class="space-y-0.5">
                                 <li class="text-xs text-slate-400 italic py-4 text-center" id="empty-cart-msg">
                                     No hay ítems agregados al pedido aún.
                                 </li>
@@ -286,7 +297,7 @@
                     </div>
 
                     <!-- Desglose Financiero en Tiempo Real -->
-                    <div class="pt-3 border-t border-slate-100 space-y-1.5 text-sm">
+                    <div class="pt-2 border-t border-slate-100 space-y-1 text-xs">
                         <div class="flex justify-between text-slate-600">
                             <span>Subtotal:</span>
                             <span class="font-mono font-semibold" id="subtotal-pedido">$0</span>
@@ -295,9 +306,9 @@
                             <span>Descuento:</span>
                             <span class="font-mono font-semibold" id="descuento-pedido">-$0</span>
                         </div>
-                        <div class="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
+                        <div class="flex justify-between text-sm font-extrabold text-slate-900 pt-1 border-t border-slate-200">
                             <span>Total a Pagar:</span>
-                            <span class="font-mono text-amber-600 text-lg" id="total-pedido">$0</span>
+                            <span class="font-mono text-amber-600" id="total-pedido">$0</span>
                         </div>
                     </div>
 
@@ -307,20 +318,18 @@
                     <input type="hidden" name="total" id="total_value">
 
                     <!-- Aviso de turno requerido (solo modo caja) -->
-                    <div id="turno-requerido-banner" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold flex items-start gap-2">
-                        <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5"></i>
+                    <div id="turno-requerido-banner" class="hidden p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold items-start gap-1.5" style="display:none;">
+                        <i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-amber-600 flex-shrink-0 mt-0.5"></i>
                         <span>Debe abrir un turno de caja para generar comandas.</span>
                     </div>
 
                     <!-- Botón Principal de Envío Asíncrono -->
-                    <div class="pt-3">
-                        <button type="button" 
-                                id="confirmar-orden" 
-                                class="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm rounded-xl shadow-md transition flex items-center justify-center gap-2 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-500">
-                            <i data-lucide="check-circle" class="w-4 h-4"></i>
-                            <span>Confirmar y Enviar a Cocina</span>
-                        </button>
-                    </div>
+                    <button type="button"
+                            id="confirmar-orden"
+                            class="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-lg shadow-md transition flex items-center justify-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-500">
+                        <i data-lucide="check-circle" class="w-4 h-4"></i>
+                        <span>Confirmar y Enviar a Cocina</span>
+                    </button>
 
                 </form>
 
@@ -330,6 +339,54 @@
     </div>
 
 </div>
+
+{% if es_admin %}
+<!-- ================================================================= -->
+<!-- MODAL ADMIN: ORDEN PERSONALIZABLE DE CATEGORÍAS                    -->
+<!-- ================================================================= -->
+<div id="modal-ordenar-categorias" class="fixed inset-0 z-50 bg-slate-950/75 hidden items-center justify-center p-4" style="display:none;">
+    <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-4 space-y-3 border border-slate-200">
+        <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+            <div>
+                <h3 class="text-sm font-bold text-slate-900">Ordenar filtros de categoría</h3>
+                <p class="text-[11px] text-slate-500">Arrastra o usa las flechas. Aplica al POS al guardar.</p>
+            </div>
+            <button type="button" id="btn-cerrar-ordenar-categorias" class="text-slate-400 hover:text-slate-700 p-1" aria-label="Cerrar">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <ul id="lista-orden-categorias" class="space-y-1.5 max-h-[60vh] overflow-y-auto pr-0.5">
+            {% for cat in categorias %}
+            <li class="flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-slate-200 bg-white" data-cat-id="{{ cat.id }}">
+                <button type="button" class="cat-drag-handle text-slate-400 hover:text-slate-700 p-1 rounded" aria-label="Arrastrar {{ cat.nombre }}">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M8 6h.01M8 12h.01M8 18h.01M16 6h.01M16 12h.01M16 18h.01"/></svg>
+                </button>
+                <span class="flex-1 min-w-0 truncate text-xs font-semibold text-slate-800">{{ cat.nombre }} <span class="text-slate-400 font-normal">({{ cat.total_platos }})</span></span>
+                <button type="button" class="btn-cat-up p-1 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed" aria-label="Mover {{ cat.nombre }} hacia arriba">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
+                </button>
+                <button type="button" class="btn-cat-down p-1 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed" aria-label="Mover {{ cat.nombre }} hacia abajo">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+            </li>
+            {% empty %}
+            <li class="text-xs text-slate-400 italic py-3 text-center">No hay categorías activas para ordenar.</li>
+            {% endfor %}
+        </ul>
+
+        <div class="flex items-center justify-end gap-2 pt-1">
+            <button type="button" id="btn-cancelar-ordenar-categorias" class="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-800">
+                Cancelar
+            </button>
+            <button type="button" id="btn-guardar-orden-categorias" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition inline-flex items-center gap-1.5">
+                <i data-lucide="save" class="w-3.5 h-3.5"></i>
+                <span>Guardar orden</span>
+            </button>
+        </div>
+    </div>
+</div>
+{% endif %}
 
 <!-- ================================================================= -->
 <!-- MODAL DE COBRO DE ORDEN (conectado al endpoint registrar-pago)    -->
@@ -412,6 +469,17 @@
     const MODULO_SALONES_MESAS = {{ modulos.salones_mesas|yesno:"true,false" }};
     const MODULO_CAJEROS = {{ modulos.cajeros|yesno:"true,false" }};
 
+    function formatMiles(n) {
+        const neg = Number(n) < 0;
+        const s = Math.abs(Math.round(Number(n) || 0)).toString();
+        let out = "";
+        for (let i = 0; i < s.length; i++) {
+            if (i > 0 && (s.length - i) % 3 === 0) out += ".";
+            out += s[i];
+        }
+        return (neg ? "-" : "") + out;
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
         // Carrito en memoria: { key: { tipo, id, nombre, valor, cantidad } }
         let cart = {};
@@ -429,23 +497,20 @@
         const confirmarBtn = document.getElementById("confirmar-orden");
         const borrarTodoBtn = document.getElementById("borrar-todo");
         const buscadorInput = document.getElementById("buscador");
+        const btnLimpiarBuscador = document.getElementById("btn-limpiar-buscador");
         const tabButtons = document.querySelectorAll(".tab-btn");
+
+        let activeCategoryId = "todos";
 
         function getCsrfToken() {
             const tokenInput = document.querySelector("[name=csrfmiddlewaretoken]");
             return tokenInput ? tokenInput.value : "";
         }
 
-        // Formatea un número con puntos de miles (formato chileno)
-        function formatMiles(n) {
-            const neg = Number(n) < 0;
-            const s = Math.abs(Math.round(Number(n) || 0)).toString();
-            let out = "";
-            for (let i = 0; i < s.length; i++) {
-                if (i > 0 && (s.length - i) % 3 === 0) out += ".";
-                out += s[i];
-            }
-            return (neg ? "-" : "") + out;
+        // Coloca un nodo real del DOM antes de `ref` (o al final si ref es null).
+        function moverNodo(parent, node, ref) {
+            if (typeof parent.moveBefore === "function") parent.moveBefore(node, ref);
+            else parent.insertBefore(node, ref);
         }
 
         // 0. Selector de Áreas y Mesas (servicio en salón) consumiendo la API DRF
@@ -557,56 +622,107 @@
             setTurnoBloqueado(false);
         }
 
-        // 1. Filtro por Pestañas de Categoría
-        tabButtons.forEach(btn => {
-            btn.addEventListener("click", () => {
-                tabButtons.forEach(b => {
-                    b.classList.remove("bg-slate-900", "text-white");
-                    b.classList.add("bg-slate-100", "text-slate-700");
-                });
-                btn.classList.remove("bg-slate-100", "text-slate-700");
-                btn.classList.add("bg-slate-900", "text-white");
-
-                const cat = btn.dataset.category;
-                aplicarFiltrosCatalogo(cat, buscadorInput.value.trim().toLowerCase());
+        // 1. Filtros de categoría accesibles con aria-pressed
+        function setActiveCategory(categoryId) {
+            activeCategoryId = categoryId || "todos";
+            tabButtons.forEach(btn => {
+                const activo = (btn.dataset.categoryId || "todos") === activeCategoryId;
+                btn.setAttribute("aria-pressed", activo ? "true" : "false");
+                btn.classList.toggle("bg-slate-900", activo);
+                btn.classList.toggle("text-white", activo);
+                btn.classList.toggle("bg-slate-100", !activo);
+                btn.classList.toggle("text-slate-700", !activo);
             });
+            aplicarFiltrosCatalogo(buscadorInput.value);
+        }
+
+        tabButtons.forEach(btn => {
+            btn.addEventListener("click", () => setActiveCategory(btn.dataset.categoryId || "todos"));
         });
 
-        // 3. Buscador por texto
-        buscadorInput.addEventListener("input", (e) => {
-            const activeTab = document.querySelector(".tab-btn.bg-slate-900") || tabButtons[0];
-            const cat = activeTab ? activeTab.dataset.category : "todos";
-            aplicarFiltrosCatalogo(cat, e.target.value.trim().toLowerCase());
-        });
+        // 2. Buscador por nombre o N° de carta, con limpieza y atajos de teclado
+        function normalizarBusqueda(value) {
+            const rawQ = (value || "").trim().toLowerCase();
+            return { rawQ, numQ: rawQ.replace(/^#/, "") };
+        }
 
-        function aplicarFiltrosCatalogo(categoria, query) {
+        function actualizarBotonLimpiar() {
+            if (!btnLimpiarBuscador) return;
+            btnLimpiarBuscador.classList.toggle("hidden", !buscadorInput.value);
+        }
+
+        function aplicarFiltrosCatalogo(query) {
+            const { rawQ, numQ } = normalizarBusqueda(query);
+            let visibles = 0;
+
             document.querySelectorAll(".item-card").forEach(card => {
                 const name = (card.dataset.nombre || "").toLowerCase();
-                const cardCat = card.dataset.category || "";
+                const numero = (card.dataset.numero || "").trim().toLowerCase();
+                const cardCatId = card.dataset.categoryId || "";
 
-                const matchCat = (categoria === "todos") || (cardCat === categoria) || (categoria === "combos" && card.dataset.type === "menu");
-                const matchQuery = !query || name.includes(query);
+                const matchCat = activeCategoryId === "todos"
+                    || cardCatId === activeCategoryId
+                    || (activeCategoryId === "combos" && card.dataset.type === "menu");
+                const matchQuery = !rawQ
+                    || name.includes(rawQ)
+                    || (numQ && numero && (numero === numQ || numero.startsWith(numQ + ".")));
 
-                if (matchCat && matchQuery) {
-                    card.classList.remove("hidden");
-                } else {
-                    card.classList.add("hidden");
-                }
+                const visible = matchCat && matchQuery;
+                card.classList.toggle("hidden", !visible);
+                if (visible) visibles += 1;
             });
 
-            // Ocultar grupos de letra vacíos
-            document.querySelectorAll(".letter-group").forEach(grp => {
-                const visible = grp.querySelectorAll(".item-card:not(.hidden)").length > 0;
-                grp.style.display = visible ? "" : "none";
+            document.querySelectorAll(".category-group, .category-block").forEach(section => {
+                const visible = section.querySelectorAll(".item-card:not(.hidden)").length > 0;
+                section.classList.toggle("hidden", !visible);
             });
-            document.querySelectorAll(".category-block").forEach(blk => {
-                const visible = blk.querySelectorAll(".item-card:not(.hidden)").length > 0;
-                blk.style.display = visible ? "" : "none";
+
+            const vacio = document.getElementById("catalogo-vacio");
+            if (vacio) vacio.classList.toggle("hidden", visibles > 0);
+        }
+
+        buscadorInput.addEventListener("input", (e) => {
+            actualizarBotonLimpiar();
+            aplicarFiltrosCatalogo(e.target.value);
+        });
+
+        if (btnLimpiarBuscador) {
+            btnLimpiarBuscador.addEventListener("click", () => {
+                buscadorInput.value = "";
+                actualizarBotonLimpiar();
+                aplicarFiltrosCatalogo("");
+                buscadorInput.focus();
             });
         }
 
-        // 4. Agregar ítem al carrito
+        document.addEventListener("keydown", (e) => {
+            const tag = (e.target && e.target.tagName ? e.target.tagName : "").toUpperCase();
+            const enCampo = ["INPUT", "TEXTAREA", "SELECT"].includes(tag) || e.target.isContentEditable;
+
+            if ((e.key === "/" || e.key === "F2") && !enCampo) {
+                e.preventDefault();
+                buscadorInput.focus();
+                buscadorInput.select();
+                return;
+            }
+
+            if (e.key === "Escape" && document.activeElement === buscadorInput) {
+                buscadorInput.value = "";
+                actualizarBotonLimpiar();
+                aplicarFiltrosCatalogo("");
+            }
+        });
+
+        // Contador visual de combos en el filtro.
+        const comboFilterCount = document.getElementById("combo-filter-count");
+        const combosVisibles = document.querySelectorAll('[data-section="combos"] .item-card').length;
+        if (comboFilterCount && combosVisibles > 0) {
+            comboFilterCount.textContent = `(${combosVisibles})`;
+        }
+
+        // 3. Agregar ítem al carrito (los <details> de descripción quedan aislados)
         document.addEventListener("click", (e) => {
+            if (e.target.closest("details, summary")) return;
             const card = e.target.closest(".item-card");
             if (!card) return;
 
@@ -626,7 +742,7 @@
             calcularTotales();
         });
 
-        // 5. Controles dentro del carrito (+, -, X)
+        // 4. Controles dentro del carrito (+, -, X)
         listaPlatos.addEventListener("click", (e) => {
             const btnInc = e.target.closest(".btn-cart-inc");
             const btnDec = e.target.closest(".btn-cart-dec");
@@ -650,17 +766,40 @@
             calcularTotales();
         });
 
-        // 6. Recalcular al cambiar descuento
+        // 5. Recalcular al cambiar descuento
         descuentoInput.addEventListener("input", () => {
             calcularTotales();
         });
 
-        // 7. Vaciar Carrito
+        // 6. Vaciar Carrito
         borrarTodoBtn.addEventListener("click", () => {
             cart = {};
             renderCart();
             calcularTotales();
         });
+
+        // 7. Sincronizar badges y resaltado de tarjetas con el carrito real
+        function syncCardBadges() {
+            document.querySelectorAll(".item-card").forEach(card => {
+                const key = `${card.dataset.type}_${card.dataset.id}`;
+                const item = cart[key];
+                const badge = card.querySelector(".card-qty-badge");
+
+                if (item) {
+                    if (badge) {
+                        badge.textContent = item.cantidad;
+                        badge.classList.remove("hidden");
+                    }
+                    card.classList.add("border-emerald-400", "ring-1", "ring-emerald-400");
+                } else {
+                    if (badge) {
+                        badge.textContent = "";
+                        badge.classList.add("hidden");
+                    }
+                    card.classList.remove("border-emerald-400", "ring-1", "ring-emerald-400");
+                }
+            });
+        }
 
         // 8. Renderizar Carrito en DOM (escapando textos contra XSS)
         function renderCart() {
@@ -669,58 +808,59 @@
 
             if (keys.length === 0) {
                 listaPlatos.innerHTML = '<li class="text-xs text-slate-400 italic py-4 text-center" id="empty-cart-msg">No hay ítems agregados al pedido aún.</li>';
+                syncCardBadges();
                 return;
             }
 
             keys.forEach(key => {
                 const item = cart[key];
                 const li = document.createElement("li");
-                li.className = "flex items-center justify-between text-xs py-1.5 gap-2 border-b border-slate-50";
+                li.className = "flex items-center justify-between gap-1.5 py-1.5 border-b border-slate-50";
 
                 const leftDiv = document.createElement("div");
-                leftDiv.className = "flex-1 truncate";
+                leftDiv.className = "min-w-0 flex-1";
 
                 const tag = document.createElement("span");
-                tag.className = item.tipo === "menu" 
-                    ? "font-bold text-indigo-600 mr-1.5 text-[10px] uppercase" 
-                    : "font-bold text-amber-600 mr-1.5 text-[10px] uppercase";
-                tag.textContent = item.tipo === "menu" ? "[Combo]" : "[Plato]";
+                tag.className = item.tipo === "menu"
+                    ? "font-bold text-indigo-600 mr-1 text-[9px] uppercase"
+                    : "font-bold text-amber-600 mr-1 text-[9px] uppercase";
+                tag.textContent = item.tipo === "menu" ? "[C]" : "[P]";
 
                 const nameSpan = document.createElement("span");
-                nameSpan.className = "font-medium text-slate-800";
+                nameSpan.className = "font-medium text-slate-800 text-[11px] block truncate";
                 nameSpan.textContent = item.nombre;
 
                 leftDiv.appendChild(tag);
                 leftDiv.appendChild(nameSpan);
 
                 const controlsDiv = document.createElement("div");
-                controlsDiv.className = "flex items-center gap-1.5 flex-shrink-0";
+                controlsDiv.className = "flex items-center gap-1 shrink-0";
 
                 const priceSpan = document.createElement("span");
-                priceSpan.className = "font-mono font-semibold text-slate-700 mr-1";
+                priceSpan.className = "font-mono font-semibold text-slate-700 text-[11px] mr-0.5 whitespace-nowrap";
                 priceSpan.textContent = `$${formatMiles(item.valor * item.cantidad)}`;
 
                 const btnDec = document.createElement("button");
                 btnDec.type = "button";
-                btnDec.className = "btn-cart-dec w-5 h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center";
+                btnDec.className = "btn-cart-dec w-5 h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center text-xs";
                 btnDec.dataset.key = key;
                 btnDec.textContent = "-";
 
                 const qtySpan = document.createElement("span");
-                qtySpan.className = "w-4 text-center font-bold text-slate-900";
+                qtySpan.className = "w-4 text-center font-bold text-slate-900 text-[11px]";
                 qtySpan.textContent = item.cantidad;
 
                 const btnInc = document.createElement("button");
                 btnInc.type = "button";
-                btnInc.className = "btn-cart-inc w-5 h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center";
+                btnInc.className = "btn-cart-inc w-5 h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center text-xs";
                 btnInc.dataset.key = key;
                 btnInc.textContent = "+";
 
                 const btnRem = document.createElement("button");
                 btnRem.type = "button";
-                btnRem.className = "btn-cart-remove text-rose-500 hover:text-rose-700 p-0.5 ml-1";
+                btnRem.className = "btn-cart-remove text-rose-500 hover:text-rose-700 p-0.5 ml-0.5";
                 btnRem.dataset.key = key;
-                btnRem.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+                btnRem.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
 
                 controlsDiv.appendChild(priceSpan);
                 controlsDiv.appendChild(btnDec);
@@ -732,6 +872,8 @@
                 li.appendChild(controlsDiv);
                 listaPlatos.appendChild(li);
             });
+
+            syncCardBadges();
         }
 
         // 9. Cálculo dinámico en tiempo real (F14)
@@ -903,6 +1045,221 @@
                 e.preventDefault();
                 confirmarBtn.click();
             });
+        }
+
+        // =================================================================
+        // 11. ADMIN: orden personalizable de categorías (sin librerías)
+        // =================================================================
+        const modalOrdenar = document.getElementById("modal-ordenar-categorias");
+        const listaOrdenCategorias = document.getElementById("lista-orden-categorias");
+
+        if (modalOrdenar && listaOrdenCategorias) {
+            let catDrag = null;
+
+            const abrirModalOrdenar = () => {
+                modalOrdenar.style.display = "flex";
+                modalOrdenar.classList.remove("hidden");
+                actualizarFlechasOrden();
+            };
+
+            const cerrarModalOrdenar = () => {
+                modalOrdenar.style.display = "none";
+                modalOrdenar.classList.add("hidden");
+                if (catDrag) {
+                    catDrag.item.classList.remove("cat-dragging");
+                    catDrag = null;
+                }
+            };
+
+            function actualizarFlechasOrden() {
+                const items = Array.from(listaOrdenCategorias.querySelectorAll("li[data-cat-id]"));
+                items.forEach((item, idx) => {
+                    const up = item.querySelector(".btn-cat-up");
+                    const down = item.querySelector(".btn-cat-down");
+                    if (up) up.disabled = idx === 0;
+                    if (down) down.disabled = idx === items.length - 1;
+                });
+            }
+
+            function aplicarOrdenCategorias(ordenIds) {
+                const tabs = document.getElementById("tabs-categorias");
+                const combosBtn = tabs ? tabs.querySelector('[data-category-id="combos"]') : null;
+                if (tabs) {
+                    const botones = new Map();
+                    tabs.querySelectorAll(".tab-btn").forEach(btn => {
+                        const catId = btn.dataset.categoryId;
+                        if (catId && catId !== "todos" && catId !== "combos") {
+                            botones.set(catId, btn);
+                        }
+                    });
+                    ordenIds.forEach(id => {
+                        const btn = botones.get(String(id));
+                        if (btn) moverNodo(tabs, btn, combosBtn);
+                    });
+                }
+
+                const catalogo = document.getElementById("catalogo-categorias");
+                const combosSection = catalogo ? catalogo.querySelector('[data-section="combos"]') : null;
+                if (catalogo) {
+                    const secciones = new Map();
+                    catalogo.querySelectorAll(".category-group").forEach(section => {
+                        secciones.set(section.dataset.categoryId, section);
+                    });
+                    ordenIds.forEach(id => {
+                        const section = secciones.get(String(id));
+                        if (section) moverNodo(catalogo, section, combosSection);
+                    });
+                }
+            }
+
+            const btnOrdenar = document.getElementById("btn-ordenar-categorias");
+            if (btnOrdenar) btnOrdenar.addEventListener("click", abrirModalOrdenar);
+
+            const btnCerrarOrdenar = document.getElementById("btn-cerrar-ordenar-categorias");
+            if (btnCerrarOrdenar) btnCerrarOrdenar.addEventListener("click", cerrarModalOrdenar);
+
+            const btnCancelarOrdenar = document.getElementById("btn-cancelar-ordenar-categorias");
+            if (btnCancelarOrdenar) btnCancelarOrdenar.addEventListener("click", cerrarModalOrdenar);
+
+            actualizarFlechasOrden();
+
+            listaOrdenCategorias.addEventListener("click", (e) => {
+                const btn = e.target.closest(".btn-cat-up, .btn-cat-down");
+                if (!btn) return;
+                const item = btn.closest("li[data-cat-id]");
+                if (!item) return;
+
+                const subir = btn.classList.contains("btn-cat-up");
+                const sibling = subir ? item.previousElementSibling : item.nextElementSibling;
+                if (!sibling) return;
+
+                if (subir) {
+                    moverNodo(listaOrdenCategorias, item, sibling);
+                } else {
+                    const ref = sibling.nextElementSibling;
+                    moverNodo(listaOrdenCategorias, item, ref);
+                }
+                actualizarFlechasOrden();
+
+                const focusBtn = item.querySelector(subir ? ".btn-cat-up" : ".btn-cat-down");
+                if (focusBtn) focusBtn.focus();
+            });
+
+            // Drag & drop vertical por puntero sobre el handle.
+            listaOrdenCategorias.addEventListener("pointerdown", (e) => {
+                if (e.button !== 0) return;
+                const handle = e.target.closest(".cat-drag-handle");
+                if (!handle) return;
+                const item = handle.closest("li[data-cat-id]");
+                if (!item) return;
+
+                e.preventDefault();
+                catDrag = {
+                    item,
+                    pointerId: e.pointerId,
+                    startOrder: Array.from(listaOrdenCategorias.querySelectorAll("li[data-cat-id]"))
+                        .map(li => parseInt(li.dataset.catId, 10)),
+                };
+                item.classList.add("cat-dragging");
+                try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+            });
+
+            listaOrdenCategorias.addEventListener("pointermove", (e) => {
+                if (!catDrag || e.pointerId !== catDrag.pointerId) return;
+                e.preventDefault();
+
+                const siblings = Array.from(listaOrdenCategorias.querySelectorAll("li[data-cat-id]"))
+                    .filter(li => li !== catDrag.item);
+                let target = null;
+                for (const li of siblings) {
+                    const rect = li.getBoundingClientRect();
+                    if (e.clientY < rect.top + rect.height / 2) {
+                        target = li;
+                        break;
+                    }
+                }
+
+                if (target) {
+                    if (catDrag.item.nextElementSibling !== target) {
+                        moverNodo(listaOrdenCategorias, catDrag.item, target);
+                    }
+                } else if (listaOrdenCategorias.lastElementChild !== catDrag.item) {
+                    moverNodo(listaOrdenCategorias, catDrag.item, null);
+                }
+                actualizarFlechasOrden();
+            });
+
+            const finalizarDrag = (e) => {
+                if (!catDrag || (e && e.pointerId !== catDrag.pointerId)) return;
+                const { item, pointerId } = catDrag;
+                item.classList.remove("cat-dragging");
+                const handle = item.querySelector(".cat-drag-handle");
+                try {
+                    if (handle && handle.hasPointerCapture(pointerId)) {
+                        handle.releasePointerCapture(pointerId);
+                    }
+                } catch (_) {}
+                catDrag = null;
+                actualizarFlechasOrden();
+            };
+
+            listaOrdenCategorias.addEventListener("pointerup", finalizarDrag);
+            listaOrdenCategorias.addEventListener("pointercancel", finalizarDrag);
+
+            document.addEventListener("keydown", (e) => {
+                if (e.key !== "Escape" || !catDrag) return;
+                e.preventDefault();
+                catDrag.startOrder.forEach(catId => {
+                    const item = listaOrdenCategorias.querySelector(`li[data-cat-id="${catId}"]`);
+                    if (item) listaOrdenCategorias.appendChild(item);
+                });
+                catDrag.item.classList.remove("cat-dragging");
+                catDrag = null;
+                actualizarFlechasOrden();
+            });
+
+            const btnGuardarOrden = document.getElementById("btn-guardar-orden-categorias");
+            if (btnGuardarOrden) {
+                btnGuardarOrden.addEventListener("click", async () => {
+                    const ordenIds = Array.from(listaOrdenCategorias.querySelectorAll("li[data-cat-id]"))
+                        .map(li => parseInt(li.dataset.catId, 10));
+
+                    if (ordenIds.length === 0) {
+                        if (window.showToast) window.showToast("No hay categorías para ordenar.", "warning");
+                        return;
+                    }
+
+                    btnGuardarOrden.disabled = true;
+                    btnGuardarOrden.classList.add("opacity-50");
+                    try {
+                        const resp = await fetch("{% url 'Menu:tenant_reordenar_categorias' restaurante.slug %}", {
+                            method: "POST",
+                            headers: {
+                                "Content-Type": "application/json",
+                                "X-CSRFToken": getCsrfToken(),
+                            },
+                            body: JSON.stringify({ orden_ids: ordenIds }),
+                        });
+                        const data = await resp.json().catch(() => ({}));
+                        if (!resp.ok || !data.success) {
+                            throw new Error(data.message || "No se pudo guardar el orden de categorías.");
+                        }
+
+                        aplicarOrdenCategorias(ordenIds);
+                        cerrarModalOrdenar();
+                        if (window.showToast) {
+                            window.showToast("Orden de categorías actualizado.", "success");
+                        }
+                    } catch (err) {
+                        if (window.showToast) {
+                            window.showToast(err.message || "Error al guardar el orden.", "error");
+                        }
+                    } finally {
+                        btnGuardarOrden.disabled = false;
+                        btnGuardarOrden.classList.remove("opacity-50");
+                    }
+                });
+            }
         }
 
     });

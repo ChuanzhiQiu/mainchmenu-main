@@ -39,6 +39,18 @@ module.exports = {
     'text-blue-900',
     'translate-y-2',
     'opacity-0',
+    // Estados dinámicos de tarjetas POS y filas de platos en CRUD.
+    'ring-1',
+    'ring-emerald-400',
+    'border-emerald-400',
+    'opacity-50',
+    'opacity-60',
+    'bg-slate-100',
+    'text-slate-500',
+    'bg-emerald-50',
+    'text-emerald-700',
+    'bg-amber-50/30',
+    'bg-indigo-50/30',
   ],
   plugins: [],
 };
