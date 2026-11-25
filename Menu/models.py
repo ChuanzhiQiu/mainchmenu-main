@@ -220,6 +220,19 @@ class Plato(models.Model):
         verbose_name="Descripción",
         help_text="Descripción del plato (ingredientes y preparación) para carta y funciones IA."
     )
+    numero_carta = models.CharField(
+        max_length=16,
+        blank=True,
+        default="",
+        verbose_name="N° de Carta",
+        help_text="Código numérico opcional en la carta (ej. 1, 3.1, 3.2, 10.4)."
+    )
+    activo = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Activo en Carta",
+        help_text="Si está desactivado, se oculta del POS pero conserva su historial de ventas."
+    )
 
     objects = TenantManager()
     all_objects = models.Manager()
@@ -229,6 +242,12 @@ class Plato(models.Model):
         verbose_name = "Plato"
         verbose_name_plural = "Platos"
         unique_together = ('restaurante', 'nombre')
+        indexes = [
+            models.Index(
+                fields=['restaurante', 'activo', 'categoria', 'numero_carta', 'nombre'],
+                name='plato_rest_act_cat_num_idx',
+            ),
+        ]
 
     def __str__(self):
         return self.nombre

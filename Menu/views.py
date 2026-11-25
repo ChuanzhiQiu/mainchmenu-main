@@ -12,6 +12,7 @@ from django.utils import timezone
 import json
 import math
 import hashlib
+import re
 from .utils import imprimir_comanda
 from django.core.exceptions import ValidationError
 from django.db import transaction, IntegrityError
@@ -35,6 +36,18 @@ from functools import wraps
 from django.db.models.functions import ExtractHour
 
 logger = logging.getLogger(__name__)
+
+_NUMERO_CARTA_RE = re.compile(r'^\d+(?:\.\d+)?$')
+
+
+def _plato_sort_key(plato):
+    """Ordena platos por N° de carta numérico y, en su defecto, por nombre natural."""
+    code = (plato.numero_carta or "").strip()
+    name_parts = [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', plato.nombre or '')]
+    if code:
+        num_parts = tuple(int(n) for n in re.findall(r'\d+', code))
+        return (0, num_parts, code.lower(), name_parts)
+    return (1, (), "", name_parts)
 
 
 def get_current_restaurante(request=None) -> Restaurante:
@@ -1026,13 +1039,56 @@ def crear_orden(request):
 
     # Manejo de solicitudes GET
     restaurante = get_current_restaurante(request)
-    platos = Plato.objects.filter(restaurante=restaurante).order_by('nombre')
+    platos_qs = Plato.objects.filter(
+        restaurante=restaurante, activo=True
+    ).select_related('categoria')
+    platos_list = list(platos_qs)
     menus = Menu.objects.filter(restaurante=restaurante).prefetch_related('platos').order_by('nombre')
-    
-    platos_por_letra = {letra: list(grupo) for letra, grupo in groupby(platos, key=lambda x: x.nombre[0].upper())}
+
+    # Compatibilidad Phase 1: el template actual consume platos_por_letra.
+    platos_por_letra = {
+        letra: list(grupo)
+        for letra, grupo in groupby(
+            sorted(platos_list, key=lambda p: (p.nombre or '').lower()),
+            key=lambda x: (x.nombre or '?')[0].upper(),
+        )
+    }
     menus_por_letra = {letra: list(grupo) for letra, grupo in groupby(menus, key=lambda x: x.nombre[0].upper())}
-    categorias = Categoria.objects.filter(restaurante=restaurante, activo=True).order_by('orden', 'nombre')
-    
+    categorias = list(
+        Categoria.objects.filter(restaurante=restaurante, activo=True)
+        .annotate(total_platos=Count('platos', filter=Q(platos__activo=True)))
+        .order_by('orden', 'nombre')
+    )
+
+    # Agrupación por categoría respetando el orden configurado por el tenant.
+    platos_por_categoria_id = {}
+    platos_sin_categoria = []
+    for plato in platos_list:
+        if plato.categoria_id:
+            platos_por_categoria_id.setdefault(plato.categoria_id, []).append(plato)
+        else:
+            platos_sin_categoria.append(plato)
+
+    platos_por_categoria = []
+    for categoria in categorias:
+        platos_categoria = platos_por_categoria_id.get(categoria.id) or []
+        if not platos_categoria:
+            continue
+        platos_por_categoria.append({
+            "id": categoria.id,
+            "nombre": categoria.nombre,
+            "orden": categoria.orden,
+            "platos": sorted(platos_categoria, key=_plato_sort_key),
+        })
+
+    if platos_sin_categoria:
+        platos_por_categoria.append({
+            "id": "sin-categoria",
+            "nombre": "Otros",
+            "orden": 999999,
+            "platos": sorted(platos_sin_categoria, key=_plato_sort_key),
+        })
+
     es_admin = request.user.is_authenticated and request.user.is_staff
     if not restaurante.modulo_cajeros:
         turno_abierto = True
@@ -1053,6 +1109,7 @@ def crear_orden(request):
     tipos_pago = Orden.PAGO_CHOICES
     return render(request, "Menu/pedidos_crear.html", {
         "platos_por_letra": platos_por_letra,
+        "platos_por_categoria": platos_por_categoria,
         "menus_por_letra": menus_por_letra,
         "categorias": categorias,
         "canales_ventas": canales_ventas,
@@ -1303,7 +1360,16 @@ def delivery_webhook_api(request, plataforma):
 @admin_required
 def crud(request):
     restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
-    platos = Plato.objects.filter(restaurante=restaurante).order_by('id')
+    platos = list(
+        Plato.objects.filter(restaurante=restaurante)
+        .select_related('categoria')
+        .order_by('-activo', 'categoria__orden', 'categoria__nombre', 'nombre')
+    )
+    platos.sort(key=lambda p: (
+        not p.activo,
+        p.categoria.orden if p.categoria_id else 999999,
+        _plato_sort_key(p),
+    ))
     menus = Menu.objects.filter(restaurante=restaurante).order_by('id')
     categorias = Categoria.objects.filter(restaurante=restaurante).order_by('orden', 'nombre')
 
@@ -1350,6 +1416,22 @@ def guardar_plato(request):
         if not nombre or not valor:
             return JsonResponse({'success': False, 'message': 'Nombre y valor son obligatorios.'})
 
+        editando_descripcion = 'descripcion' in request.POST
+        descripcion = (request.POST.get('descripcion') or '').strip()
+        editando_numero_carta = 'numero_carta' in request.POST
+        numero_carta = (request.POST.get('numero_carta') or '').strip()
+
+        if numero_carta and (
+            len(numero_carta) > 16 or not _NUMERO_CARTA_RE.match(numero_carta)
+        ):
+            return JsonResponse(
+                {
+                    'success': False,
+                    'message': 'El N° de Carta debe tener formato numérico (ej. 1, 3.1, 10.4).',
+                },
+                status=400,
+            )
+
         categoria = None
         if categoria_id:
             categoria = Categoria.objects.filter(
@@ -1364,11 +1446,23 @@ def guardar_plato(request):
             plato.nombre = nombre
             plato.valor = valor
             plato.categoria = categoria
+            if editando_descripcion:
+                plato.descripcion = descripcion
+            if editando_numero_carta:
+                plato.numero_carta = numero_carta
             plato.save()
             return JsonResponse({'success': True, 'message': 'Plato editado exitosamente.'})
         else:
             # Crear nuevo plato
-            Plato.objects.create(restaurante=restaurante, nombre=nombre, valor=valor, categoria=categoria)
+            Plato.objects.create(
+                restaurante=restaurante,
+                nombre=nombre,
+                valor=valor,
+                categoria=categoria,
+                descripcion=descripcion,
+                numero_carta=numero_carta,
+                activo=True,
+            )
             return JsonResponse({'success': True, 'message': 'Plato creado exitosamente.'})
 
     return JsonResponse({'success': False, 'message': 'Método no permitido.'})
@@ -1435,6 +1529,111 @@ def eliminar_categoria(request):
         return JsonResponse({'success': False, 'message': 'ID de categoría no proporcionado.'})
 
     return JsonResponse({'success': False, 'message': 'Método no permitido.'})
+
+
+@admin_required
+def reordenar_categorias(request):
+    """Persiste el orden de las categorías activas del restaurante en contexto."""
+    if request.method != 'POST':
+        return JsonResponse(
+            {'success': False, 'message': 'Método no permitido.'}, status=405
+        )
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+
+    try:
+        data = json.loads(request.body or '{}')
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {'success': False, 'message': 'JSON inválido.'}, status=400
+        )
+
+    orden_ids = data.get('orden_ids')
+    if not isinstance(orden_ids, list) or not orden_ids:
+        return JsonResponse(
+            {'success': False, 'message': 'Debe enviar una lista no vacía de categorías.'},
+            status=400,
+        )
+
+    try:
+        orden_ids = [int(cat_id) for cat_id in orden_ids]
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {'success': False, 'message': 'Los identificadores deben ser numéricos.'},
+            status=400,
+        )
+
+    categorias_activas = list(
+        Categoria.objects.filter(restaurante=restaurante, activo=True).order_by('orden', 'nombre')
+    )
+    categorias_por_id = {categoria.id: categoria for categoria in categorias_activas}
+
+    if any(cat_id not in categorias_por_id for cat_id in orden_ids):
+        return JsonResponse(
+            {'success': False, 'message': 'Categoría inválida para este restaurante.'},
+            status=400,
+        )
+
+    vistas_ids = set()
+    ordered_cats = []
+    for cat_id in orden_ids:
+        if cat_id in vistas_ids:
+            continue
+        vistas_ids.add(cat_id)
+        ordered_cats.append(categorias_por_id[cat_id])
+
+    # Las categorías activas no enviadas conservan su orden relativo al final.
+    for categoria in categorias_activas:
+        if categoria.id not in vistas_ids:
+            ordered_cats.append(categoria)
+
+    with transaction.atomic():
+        for idx, categoria in enumerate(ordered_cats):
+            categoria.orden = idx
+        Categoria.objects.bulk_update(ordered_cats, ['orden'])
+
+    return JsonResponse({
+        'success': True,
+        'categorias': [
+            {'id': categoria.id, 'nombre': categoria.nombre, 'orden': categoria.orden}
+            for categoria in ordered_cats
+        ],
+    })
+
+
+@admin_required
+def toggle_plato_activo(request):
+    """Activa o archiva un plato; archivado conserva el historial de ventas."""
+    if request.method != 'POST':
+        return JsonResponse(
+            {'success': False, 'message': 'Método no permitido.'}, status=405
+        )
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+
+    try:
+        data = json.loads(request.body or '{}')
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {'success': False, 'message': 'JSON inválido.'}, status=400
+        )
+
+    plato_id = data.get('id')
+    if not plato_id:
+        return JsonResponse(
+            {'success': False, 'message': 'ID de plato no proporcionado.'}, status=400
+        )
+
+    plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)
+    plato.activo = not plato.activo
+    plato.save(update_fields=['activo'])
+
+    return JsonResponse({
+        'success': True,
+        'id': plato.id,
+        'activo': plato.activo,
+        'message': 'Plato activado en carta.' if plato.activo else 'Plato archivado (historial preservado).',
+    })
 
 
 @admin_required
