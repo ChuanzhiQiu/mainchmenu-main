@@ -40,3 +40,8 @@ staticfiles/
 # Ignorar dependencias de Node y artefactos de distribución
 node_modules/
 print_agent.zip
+
+# Variables de entorno locales (credenciales Supabase / Vercel)
+.env
+.env.*
+!.env.example

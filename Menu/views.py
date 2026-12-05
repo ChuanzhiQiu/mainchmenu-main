@@ -1618,10 +1618,24 @@ def toggle_plato_activo(request):
             {'success': False, 'message': 'JSON inválido.'}, status=400
         )
 
-    plato_id = data.get('id')
-    if not plato_id:
+    raw_id = data.get('id')
+    if raw_id is None or raw_id == '':
         return JsonResponse(
             {'success': False, 'message': 'ID de plato no proporcionado.'}, status=400
+        )
+    if isinstance(raw_id, bool):
+        return JsonResponse(
+            {'success': False, 'message': 'ID de plato inválido.'}, status=400
+        )
+    try:
+        plato_id = int(raw_id)
+    except (TypeError, ValueError):
+        return JsonResponse(
+            {'success': False, 'message': 'ID de plato inválido.'}, status=400
+        )
+    if plato_id <= 0:
+        return JsonResponse(
+            {'success': False, 'message': 'ID de plato inválido.'}, status=400
         )
 
     plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)

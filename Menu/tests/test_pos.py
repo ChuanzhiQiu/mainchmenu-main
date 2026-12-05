@@ -1114,3 +1114,29 @@ class PosCatalogPhase2UiTests(TestCase):
         self.assertEqual(resp_cross.status_code, 404)
         plato_ajeno.refresh_from_db()
         self.assertTrue(plato_ajeno.activo)
+
+    def test_toggle_plato_activo_rechaza_ids_invalidos(self):
+        """IDs no numéricos, booleanos o no positivos deben devolver 400 (no 500)."""
+        url_toggle = f"/r/{self.tenant.slug}/plato/toggle-activo/"
+        plato = Plato.objects.create(
+            restaurante=self.tenant, nombre="Plato ID Invalido", valor=Decimal("4500.00")
+        )
+
+        for payload in (
+            {"id": "no-numerico"},
+            {"id": True},
+            {"id": -1},
+            {"id": 0},
+        ):
+            resp = self.client.post(
+                url_toggle,
+                data=json.dumps(payload),
+                content_type="application/json",
+            )
+            self.assertEqual(
+                resp.status_code, 400, f"payload={payload!r} -> {resp.content!r}"
+            )
+            self.assertFalse(resp.json()["success"], f"payload={payload!r}")
+
+        plato.refresh_from_db()
+        self.assertTrue(plato.activo)
