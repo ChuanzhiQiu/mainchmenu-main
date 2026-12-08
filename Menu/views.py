@@ -27,6 +27,7 @@ from django.db.models.functions import TruncDay, Coalesce
 from collections import Counter
 from Menu.services.inventory_service import descontar_stock_orden
 from Menu.services.delivery_service import procesar_orden_delivery_externa
+from Menu.services.uber_eats_service import sincronizar_estado_tienda_por_turno
 from Menu.module_gates import module_required
 from src.ai_forecast.config import detectar_configuracion_ia
 
@@ -2697,6 +2698,30 @@ def api_cajero_salir(request, slug=None):
     return JsonResponse({"success": True, "message": f"Cajero '{cajero.nombre}' salió correctamente."})
 
 
+def _sincronizar_tienda_uber_con_turno(request, restaurante, turno_abierto):
+    """
+    Hook fail-safe de sincronización tienda Uber <-> turno de caja.
+
+    `sincronizar_estado_tienda_por_turno()` ya es defensa en profundidad, pero este
+    envoltorio garantiza que ninguna excepción (configuración incompleta, red,
+    proveedor caído, tenant sin integración) pueda hacer fallar la apertura o el
+    cierre de caja. Los errores quedan solo en el log y en `ultimo_error`.
+    """
+    if restaurante is None:
+        return None
+    try:
+        reason = '' if turno_abierto else 'Turno de caja cerrado en POS'
+        return sincronizar_estado_tienda_por_turno(
+            restaurante, turno_abierto=turno_abierto, reason=reason
+        )
+    except Exception:
+        logger.exception(
+            'Fallo sincronizando el estado de la tienda Uber Eats con el turno del restaurante %s',
+            getattr(restaurante, 'id', None),
+        )
+        return None
+
+
 @restaurante_session_required
 @module_required('cajeros', json_response=True)
 def api_turno_abrir(request, slug=None):
@@ -2762,6 +2787,10 @@ def api_turno_abrir(request, slug=None):
         request.session['cajero_nombre'] = cajero.nombre
         request.session['cajero_bloqueado'] = False
         request.session['active_tenant_slug'] = restaurante.slug
+
+    # Hook Uber Eats: al abrir un turno la tienda vuelve a ONLINE. Fail-safe: un
+    # fallo del proveedor jamás debe impedir la apertura de caja.
+    _sincronizar_tienda_uber_con_turno(request, restaurante, turno_abierto=True)
 
     return JsonResponse({
         "success": True,
@@ -2833,6 +2862,9 @@ def api_turno_cerrar(request, slug=None):
     if hasattr(request, "session"):
         request.session.pop('turno_id', None)
 
+    # Hook Uber Eats: sin turnos abiertos la tienda pasa a OFFLINE (fail-safe).
+    _sincronizar_tienda_uber_con_turno(request, restaurante, turno_abierto=False)
+
     return JsonResponse({
         "success": True,
         "message": f"Turno #{turno.id} cerrado exitosamente.",
@@ -2903,6 +2935,11 @@ def api_turno_forzar_cierre(request, slug=None):
 
     if hasattr(request, "session") and request.session.get('turno_id') == turno.id:
         request.session.pop('turno_id', None)
+
+    # Hook Uber Eats: el cierre forzado puede dejar la tienda sin turnos abiertos.
+    restaurante_turno = getattr(turno, 'restaurante', None)
+    if restaurante_turno is not None:
+        _sincronizar_tienda_uber_con_turno(request, restaurante_turno, turno_abierto=False)
 
     return JsonResponse({
         "success": True,

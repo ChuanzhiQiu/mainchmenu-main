@@ -9,6 +9,7 @@ Provides:
 from functools import wraps
 from django.urls import path, include
 from . import views
+from . import views_uber_eats
 from .viewsets import router as api_router
 
 app_name = 'Menu'
@@ -77,6 +78,15 @@ tenant_patterns = [
     # Delivery Webhook per Tenant
     path('api/delivery/webhook/<str:plataforma>/', tenant_action(views.delivery_webhook_api), name='tenant_delivery_webhook'),
 
+    # Uber Eats Marketplace REST API (tenant-scoped)
+    path('api/uber-eats/config/', tenant_action(views_uber_eats.uber_eats_config_api), name='tenant_uber_eats_config'),
+    path('api/uber-eats/store/status/', tenant_action(views_uber_eats.uber_eats_store_status_api), name='tenant_uber_eats_store_status'),
+    path('api/uber-eats/orders/sync/', tenant_action(views_uber_eats.uber_eats_orders_sync_api), name='tenant_uber_eats_orders_sync'),
+    path('api/uber-eats/orders/<int:orden_id>/accept/', tenant_action(views_uber_eats.uber_eats_order_accept_api), name='tenant_uber_eats_order_accept'),
+    path('api/uber-eats/orders/<int:orden_id>/deny/', tenant_action(views_uber_eats.uber_eats_order_deny_api), name='tenant_uber_eats_order_deny'),
+    path('api/uber-eats/orders/<int:orden_id>/ready/', tenant_action(views_uber_eats.uber_eats_order_ready_api), name='tenant_uber_eats_order_ready'),
+    path('api/uber-eats/orders/<int:orden_id>/cancel/', tenant_action(views_uber_eats.uber_eats_order_cancel_api), name='tenant_uber_eats_order_cancel'),
+
     # Layer 1 Terminal Pairing Ceremony
     path('terminal/activar/', tenant_action(views.activar_terminal_view), name='tenant_activar_terminal'),
     path('terminal/desactivar/', tenant_action(views.desactivar_terminal_view), name='tenant_desactivar_terminal'),
@@ -128,6 +138,9 @@ urlpatterns = [
     # 2.3 Webhooks (Slugged & Non-Slugged Fallback)
     path('api/delivery/webhook/<slug:slug>/<str:plataforma>/', views.delivery_webhook_api, name='delivery_webhook_tenant'),
     path('api/delivery/webhook/<str:plataforma>/', views.delivery_webhook_api, name='delivery_webhook_api'),
+
+    # 2.3-bis Uber Eats Marketplace Webhook (global, tenant resuelto por store_id verificado)
+    path('api/integrations/uber-eats/webhook/', views_uber_eats.uber_eats_webhook_api, name='uber_eats_webhook'),
 
     # 2.4 Backward-Compatible Legacy Routes (Zero-Redirect Fallback)
     path('', views.inicio, name='inicio'),
@@ -182,6 +195,15 @@ urlpatterns = [
     path('api/turno/abrir/', views.api_turno_abrir, name='api_turno_abrir'),
     path('api/turno/cerrar/', views.api_turno_cerrar, name='api_turno_cerrar'),
     path('api/turno/forzar-cierre/', views.api_turno_forzar_cierre, name='api_turno_forzar_cierre'),
+
+    # 2.5-bis Uber Eats Marketplace REST API (Legacy Fallbacks)
+    path('api/uber-eats/config/', views_uber_eats.uber_eats_config_api, name='uber_eats_config'),
+    path('api/uber-eats/store/status/', views_uber_eats.uber_eats_store_status_api, name='uber_eats_store_status'),
+    path('api/uber-eats/orders/sync/', views_uber_eats.uber_eats_orders_sync_api, name='uber_eats_orders_sync'),
+    path('api/uber-eats/orders/<int:orden_id>/accept/', views_uber_eats.uber_eats_order_accept_api, name='uber_eats_order_accept'),
+    path('api/uber-eats/orders/<int:orden_id>/deny/', views_uber_eats.uber_eats_order_deny_api, name='uber_eats_order_deny'),
+    path('api/uber-eats/orders/<int:orden_id>/ready/', views_uber_eats.uber_eats_order_ready_api, name='uber_eats_order_ready'),
+    path('api/uber-eats/orders/<int:orden_id>/cancel/', views_uber_eats.uber_eats_order_cancel_api, name='uber_eats_order_cancel'),
 
     # Configuración General y Dispositivo (Legacy Fallbacks)
     path('configuracion/', views.configuracion_general_view, name='configuracion_general'),
