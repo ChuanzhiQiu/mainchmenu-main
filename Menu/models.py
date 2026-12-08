@@ -9,6 +9,64 @@ from django.contrib.auth.hashers import make_password, check_password
 from Menu.managers import TenantManager
 
 
+# ==============================================================================
+# PROMOCIONES POR CANAL DE VENTA (constantes compartidas Plato / Menu)
+# ==============================================================================
+PROMO_NINGUNA = 'NINGUNA'
+PROMO_2X1 = '2X1'
+PROMO_DESCUENTO_PCT = 'DESCUENTO_PCT'
+PROMO_PRECIO_FIJO = 'PRECIO_PROMO'
+PROMO_CHOICES = [
+    (PROMO_NINGUNA, 'Sin promoción'),
+    (PROMO_2X1, '2x1'),
+    (PROMO_DESCUENTO_PCT, 'Descuento %'),
+    (PROMO_PRECIO_FIJO, 'Precio promocional'),
+]
+
+
+def _validar_promocion_canal(precio, tipo_promocion, valor_promocion):
+    """
+    Normaliza y valida la promoción de un price tier de canal.
+
+    Devuelve el `valor_promocion` normalizado (``None`` para NINGUNA y 2X1) o
+    lanza ``ValidationError`` si la combinación tipo/valor es inconsistente.
+    Trabaja exclusivamente con ``Decimal`` (nunca ``float``).
+    """
+    tipo = tipo_promocion or PROMO_NINGUNA
+    tipos_validos = [choice[0] for choice in PROMO_CHOICES]
+    if tipo not in tipos_validos:
+        raise ValidationError(f"Tipo de promoción inválido: '{tipo}'.")
+
+    if tipo in (PROMO_NINGUNA, PROMO_2X1):
+        return None
+
+    if valor_promocion is None or valor_promocion == '':
+        raise ValidationError(
+            f"La promoción '{tipo}' requiere un valor de promoción."
+        )
+
+    try:
+        valor = Decimal(str(valor_promocion))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("El valor de promoción debe ser un número decimal válido.")
+
+    if tipo == PROMO_DESCUENTO_PCT:
+        if valor <= 0 or valor > 100:
+            raise ValidationError(
+                "El descuento porcentual debe ser mayor que 0 y menor o igual a 100."
+            )
+        return valor
+
+    # PROMO_PRECIO_FIJO
+    if valor < 0:
+        raise ValidationError("El precio promocional no puede ser negativo.")
+    if precio is None or valor >= Decimal(str(precio)):
+        raise ValidationError(
+            "El precio promocional debe ser estrictamente menor que el precio del canal."
+        )
+    return valor
+
+
 
 # ==============================================================================
 # MULTI-RESTAURANTE / MULTI-TENANCY (MAINCH COMO CLIENTE BASE)
@@ -270,6 +328,10 @@ class Plato(models.Model):
             return float(precio_tier.precio)
         return float(self.valor)
 
+    def get_tier_para_canal(self, canal: str):
+        """Devuelve el price tier activo del canal o ``None`` si no existe."""
+        return self.precios_canales.filter(canal=canal, disponible=True).first()
+
     def get_sku_para_canal(self, canal: str) -> str:
         """Devuelve el SKU mapeado para un canal externo o un identificador por defecto."""
         precio_tier = self.precios_canales.filter(canal=canal).first()
@@ -316,6 +378,27 @@ class PlatoPrecioCanal(models.Model):
         default=True,
         verbose_name="Disponible en este canal"
     )
+    tipo_promocion = models.CharField(
+        max_length=20,
+        choices=PROMO_CHOICES,
+        default=PROMO_NINGUNA,
+        verbose_name="Tipo de Promoción"
+    )
+    valor_promocion = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="Valor de Promoción",
+        help_text="Porcentaje (1-100) o precio promocional según el tipo de promoción."
+    )
+
+    # Constantes de promoción accesibles desde la clase.
+    PROMO_NINGUNA = PROMO_NINGUNA
+    PROMO_2X1 = PROMO_2X1
+    PROMO_DESCUENTO_PCT = PROMO_DESCUENTO_PCT
+    PROMO_PRECIO_FIJO = PROMO_PRECIO_FIJO
+    PROMO_CHOICES = PROMO_CHOICES
 
     class Meta:
         verbose_name = "Price Tier y Mapeo SKU por Canal"
@@ -335,6 +418,9 @@ class PlatoPrecioCanal(models.Model):
                     f"Contaminación cross-tenant detectada: El plato '{self.plato.nombre}' pertenece a "
                     f"'{self.plato.restaurante.nombre}', no al restaurante '{self.restaurante.nombre}'."
                 )
+        self.valor_promocion = _validar_promocion_canal(
+            self.precio, self.tipo_promocion, self.valor_promocion
+        )
 
     def save(self, *args, **kwargs):
         if self.plato_id and hasattr(self, 'plato') and self.plato:
@@ -373,6 +459,17 @@ class Menu(models.Model):
     def __str__(self):
         return self.nombre
 
+    def get_precio_para_canal(self, canal: str) -> Decimal:
+        """Devuelve el precio del menú según el canal de venta (Price Tiering)."""
+        precio_tier = self.precios_canales.filter(canal=canal, disponible=True).first()
+        if precio_tier and precio_tier.precio > 0:
+            return precio_tier.precio
+        return self.precio_menus
+
+    def get_tier_para_canal(self, canal: str):
+        """Devuelve el price tier activo del canal o ``None`` si no existe."""
+        return self.precios_canales.filter(canal=canal, disponible=True).first()
+
     @property
     def precio_real(self):
         if not self.pk:
@@ -403,6 +500,100 @@ class Menu(models.Model):
         self.clean()
         super().save(*args, **kwargs)
 
+
+# Price Tiering por Canal para Menús / Combos (espejo de PlatoPrecioCanal)
+class MenuPrecioCanal(models.Model):
+    CANAL_CHOICES = PlatoPrecioCanal.CANAL_CHOICES
+
+    PROMO_NINGUNA = PROMO_NINGUNA
+    PROMO_2X1 = PROMO_2X1
+    PROMO_DESCUENTO_PCT = PROMO_DESCUENTO_PCT
+    PROMO_PRECIO_FIJO = PROMO_PRECIO_FIJO
+    PROMO_CHOICES = PROMO_CHOICES
+
+    restaurante = models.ForeignKey(
+        'Restaurante',
+        on_delete=models.CASCADE,
+        related_name='precios_menus_canales',
+        verbose_name="Restaurante"
+    )
+    menu = models.ForeignKey(
+        'Menu',
+        on_delete=models.CASCADE,
+        related_name='precios_canales'
+    )
+    canal = models.CharField(max_length=20, choices=CANAL_CHOICES)
+    sku_externo = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        verbose_name="SKU Externo en Plataforma"
+    )
+    precio = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        verbose_name="Precio del Menú en Canal ($)"
+    )
+    disponible = models.BooleanField(
+        default=True,
+        verbose_name="Disponible en este canal"
+    )
+    tipo_promocion = models.CharField(
+        max_length=20,
+        choices=PROMO_CHOICES,
+        default=PROMO_NINGUNA,
+        verbose_name="Tipo de Promoción"
+    )
+    valor_promocion = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        verbose_name="Valor de Promoción"
+    )
+
+    objects = TenantManager()
+    all_objects = models.Manager()
+
+    class Meta:
+        base_manager_name = 'all_objects'
+        verbose_name = "Price Tier de Menú por Canal"
+        verbose_name_plural = "Price Tiers de Menús por Canal"
+        unique_together = ('menu', 'canal')
+        indexes = [
+            models.Index(
+                fields=['restaurante', 'canal', 'menu'],
+                name='menu_canal_rest_can_idx',
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.menu.nombre} [{self.canal}]: ${self.precio}"
+
+    def clean(self):
+        super().clean()
+        if self.menu_id and hasattr(self, 'menu') and self.menu:
+            if not self.restaurante_id:
+                self.restaurante = self.menu.restaurante
+            elif self.restaurante_id != self.menu.restaurante_id:
+                raise ValidationError(
+                    f"Contaminación cross-tenant detectada: El menú '{self.menu.nombre}' pertenece a "
+                    f"'{self.menu.restaurante.nombre}', no al restaurante '{self.restaurante.nombre}'."
+                )
+        if self.precio is not None and self.precio < 0:
+            raise ValidationError("El precio del menú en el canal no puede ser negativo.")
+        self.valor_promocion = _validar_promocion_canal(
+            self.precio, self.tipo_promocion, self.valor_promocion
+        )
+
+    def save(self, *args, **kwargs):
+        if self.menu_id and hasattr(self, 'menu') and self.menu:
+            if not self.restaurante_id:
+                self.restaurante = self.menu.restaurante
+        if self.tipo_promocion in (PROMO_NINGUNA, PROMO_2X1):
+            self.valor_promocion = None
+        self.clean()
+        super().save(*args, **kwargs)
 
 
 # Modelo para representar una orden
@@ -729,7 +920,10 @@ class OrdenItem(models.Model):
                 else:
                     self.precio_unitario = self.plato.valor
             elif self.menu:
-                self.precio_unitario = self.menu.precio_menus
+                if self.orden_id and hasattr(self.orden, 'canal_venta'):
+                    self.precio_unitario = self.menu.get_precio_para_canal(self.orden.canal_venta)
+                else:
+                    self.precio_unitario = self.menu.precio_menus
 
         self.clean()
         super().save(*args, **kwargs)
