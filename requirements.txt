@@ -28,6 +28,9 @@ psycopg2-binary>=2.9.9
 whitenoise>=6.6.0
 gunicorn>=22.0.0; sys_platform != 'win32'
 
+# Security & Encryption (Milestone M8 / Uber Eats)
+cryptography>=42.0.0
+
 # AI Demand Forecasting Guardrails (Milestone 4)
 pydantic>=2.7.0,<3.0.0
 

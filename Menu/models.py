@@ -1660,17 +1660,17 @@ class IntegracionUberEats(models.Model):
 
     def set_credenciales(self, data: dict) -> None:
         """Cifra y almacena el diccionario de credenciales en el campo credenciales_cifradas."""
-        from Menu.encryption import encrypt_data
         if not data:
             self.credenciales_cifradas = ""
-        else:
-            self.credenciales_cifradas = encrypt_data(data)
+            return
+        from Menu.encryption import encrypt_data
+        self.credenciales_cifradas = encrypt_data(data)
 
     def get_credenciales(self) -> dict:
         """Descifra y retorna el diccionario de credenciales sensibles en memoria."""
-        from Menu.encryption import decrypt_data
         if not self.credenciales_cifradas:
             return {}
+        from Menu.encryption import decrypt_data
         try:
             data = decrypt_data(self.credenciales_cifradas, return_json=True)
             return data if isinstance(data, dict) else {}
