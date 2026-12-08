@@ -233,9 +233,11 @@ class PromocionesPorCanalTests(ManualDeliveryBaseTestCase):
         item = OrdenItem.all_objects.get(orden=orden)
         self.assertEqual(item.cantidad, 2)
         self.assertEqual(item.precio_unitario, Decimal("8990.00"))
-        self.assertEqual(orden.descuento, Decimal("8990.00"))
+        self.assertEqual(orden.descuento_promocion, Decimal("8990.00"))
+        self.assertEqual(orden.descuento, Decimal("0.00"))
         self.assertEqual(orden.monto_total, Decimal("8990.00"))
         self.assertEqual(orden.calcular_total(), Decimal("8990.00"))
+        self.assertEqual(resp.json()["descuento_manual"], "0.00")
         self.assertEqual(resp.json()["descuento_promocion"], "8990.00")
         self.assertEqual(resp.json()["descuento_total"], "8990.00")
 
@@ -259,7 +261,8 @@ class PromocionesPorCanalTests(ManualDeliveryBaseTestCase):
         self.assertEqual(resp.status_code, 201, resp.content)
 
         orden = self.orden_creada(resp)
-        self.assertEqual(orden.descuento, Decimal("5000.00"))
+        self.assertEqual(orden.descuento_promocion, Decimal("5000.00"))
+        self.assertEqual(orden.descuento, Decimal("0.00"))
         self.assertEqual(orden.monto_total, Decimal("15000.00"))
         self.assertEqual(orden.calcular_total(), Decimal("15000.00"))
 
@@ -277,7 +280,8 @@ class PromocionesPorCanalTests(ManualDeliveryBaseTestCase):
         self.assertEqual(resp.status_code, 201, resp.content)
 
         orden = self.orden_creada(resp)
-        self.assertEqual(orden.descuento, Decimal("2000.00"))
+        self.assertEqual(orden.descuento_promocion, Decimal("2000.00"))
+        self.assertEqual(orden.descuento, Decimal("0.00"))
         self.assertEqual(orden.monto_total, Decimal("7000.00"))
 
     def test_promo_canal_mas_descuento_manual_clampado(self):
@@ -296,10 +300,14 @@ class PromocionesPorCanalTests(ManualDeliveryBaseTestCase):
         self.assertEqual(resp.status_code, 201, resp.content)
 
         orden = self.orden_creada(resp)
-        self.assertEqual(orden.descuento, Decimal("10000.00"))
+        self.assertEqual(orden.descuento_promocion, Decimal("5000.00"))
+        # El descuento manual se clampa al remanente tras aplicar la promoción.
+        self.assertEqual(orden.descuento, Decimal("5000.00"))
         self.assertEqual(orden.monto_total, Decimal("0.00"))
-        self.assertEqual(resp.json()["descuento_manual"], "99000.00")
+        self.assertEqual(orden.calcular_total(), Decimal("0.00"))
+        self.assertEqual(resp.json()["descuento_manual"], "5000.00")
         self.assertEqual(resp.json()["descuento_promocion"], "5000.00")
+        self.assertEqual(resp.json()["descuento_total"], "10000.00")
 
     def test_sin_tier_usa_precio_base_y_descuento_manual_decimal(self):
         resp = self.post_orden(canal_venta=Orden.CANAL_LOCAL, descuento="1234.56")
@@ -307,7 +315,127 @@ class PromocionesPorCanalTests(ManualDeliveryBaseTestCase):
 
         orden = self.orden_creada(resp)
         self.assertEqual(orden.descuento, Decimal("1234.56"))
+        self.assertEqual(orden.descuento_promocion, Decimal("0.00"))
         self.assertEqual(orden.monto_total, Decimal("5765.44"))
+
+    def test_descuento_json_float_aceptado_y_persistido(self):
+        """[P2] Un número JSON float real se acepta y se guarda con precisión Decimal."""
+        resp = self.post_orden(canal_venta=Orden.CANAL_LOCAL, descuento=1000.5)
+        self.assertIn(resp.status_code, (200, 201), resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.descuento, Decimal("1000.50"))
+        self.assertEqual(orden.monto_total, Decimal("5999.50"))
+
+    def test_descuento_booleano_devuelve_400(self):
+        """[P2] `true` no debe interpretarse como descuento 1."""
+        resp = self.post_orden(canal_venta=Orden.CANAL_LOCAL, descuento=True)
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+    def test_delivery_ignora_mesa_id_obsoleta(self):
+        """[P2] Un canal de delivery nunca ocupa una mesa de salón."""
+        from Menu.models import Area, Mesa
+
+        area = Area.all_objects.create(restaurante=self.tenant, nombre="Salón")
+        mesa = Mesa.all_objects.create(
+            restaurante=self.tenant, area=area, numero="1"
+        )
+
+        resp = self.post_orden(
+            canal_venta=Orden.CANAL_UBER_EATS, mesa_id=mesa.id, tipo_servicio="salon"
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertIsNone(orden.mesa)
+        self.assertIsNone(orden.mesa_id)
+        self.assertEqual(orden.tipo_servicio, "delivery")
+
+
+class ConfirmarOrdenPromocionTests(ManualDeliveryBaseTestCase):
+    """[P0] El checkout del KDS no debe borrar el descuento por promoción de canal."""
+
+    def setUp(self):
+        super().setUp()
+        self.insumo = Insumo.objects.create(
+            restaurante=self.tenant,
+            nombre="Carne Promo",
+            stock_actual=Decimal("10.00"),
+            stock_minimo=Decimal("1.00"),
+            unidad_medida="unidad",
+            costo_unitario=Decimal("1000.00"),
+        )
+        RecetaItem.objects.create(
+            restaurante=self.tenant,
+            plato=self.plato,
+            insumo=self.insumo,
+            cantidad=Decimal("1.00"),
+        )
+        self.menu = MenuCombo.objects.create(
+            restaurante=self.tenant, nombre="Menu 1 Promo", precio_menus=Decimal("7000.00")
+        )
+        self.menu.platos.add(self.plato)
+        MenuPrecioCanal.all_objects.create(
+            restaurante=self.tenant,
+            menu=self.menu,
+            canal=Orden.CANAL_UBER_EATS,
+            precio=Decimal("8990.00"),
+            tipo_promocion="2X1",
+        )
+
+    def test_confirmar_orden_con_descuento_cero_preserva_promocion(self):
+        resp = self.post_orden(
+            canal_venta=Orden.CANAL_UBER_EATS,
+            items=[{"tipo": "menu", "id": self.menu.id, "cantidad": 2}],
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.descuento_promocion, Decimal("8990.00"))
+        self.assertEqual(orden.monto_total, Decimal("8990.00"))
+
+        # Payload exacto enviado por inicio.html: descuento 0 y tipo_pago Efectivo.
+        confirm = self.client.post(
+            f"/r/{self.tenant.slug}/pedidos/{orden.id}/confirmar/",
+            data=json.dumps({"descuento": 0, "tipo_pago": "Efectivo"}),
+            content_type="application/json",
+        )
+        self.assertEqual(confirm.status_code, 200, confirm.content)
+
+        orden.refresh_from_db()
+        self.assertEqual(orden.descuento_promocion, Decimal("8990.00"))
+        self.assertEqual(orden.descuento, Decimal("0.00"))
+        self.assertEqual(orden.monto_total, Decimal("8990.00"))
+        self.assertEqual(orden.calcular_total(), Decimal("8990.00"))
+        self.assertEqual(orden.tipo_pago, "Delivery")
+        self.assertEqual(self.turno.calcular_ventas_efectivo(), Decimal("0.00"))
+
+        self.insumo.refresh_from_db()
+        self.assertEqual(self.insumo.stock_actual, Decimal("8.00"))
+
+    def test_confirmar_orden_manual_mas_promocion_mantiene_total(self):
+        resp = self.post_orden(
+            canal_venta=Orden.CANAL_UBER_EATS,
+            descuento="1000.00",
+            items=[{"tipo": "menu", "id": self.menu.id, "cantidad": 2}],
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.descuento, Decimal("1000.00"))
+        self.assertEqual(orden.descuento_promocion, Decimal("8990.00"))
+        self.assertEqual(orden.monto_total, Decimal("7990.00"))
+
+        confirm = self.client.post(
+            f"/r/{self.tenant.slug}/pedidos/{orden.id}/confirmar/",
+            data=json.dumps({"descuento": 1000}),
+            content_type="application/json",
+        )
+        self.assertEqual(confirm.status_code, 200, confirm.content)
+
+        orden.refresh_from_db()
+        self.assertEqual(orden.descuento, Decimal("1000.00"))
+        self.assertEqual(orden.descuento_promocion, Decimal("8990.00"))
+        self.assertEqual(orden.monto_total, Decimal("7990.00"))
+        self.assertEqual(orden.calcular_total(), Decimal("7990.00"))
 
 
 class ModuloDeliveryApagadoTests(ManualDeliveryBaseTestCase):

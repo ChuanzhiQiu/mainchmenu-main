@@ -1038,6 +1038,14 @@ document.addEventListener("DOMContentLoaded", () => {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;");
 
+    // Formatea un monto conservando los centavos cuando existen (8990.50 -> "8990.50",
+    // 8990.00 -> "8990") para no perder precisión Decimal en los price tiers.
+    const formatPrecioTier = (valor) => {
+        const n = Number(valor);
+        if (!Number.isFinite(n)) return "";
+        return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+    };
+
     const canalesTier = (entity, itemId, sufijo) => {
         const base = entity === "menu" ? `/menu/${itemId}/` : `/plato/${itemId}/`;
         return `${base}price-tiers/${sufijo || ""}`;
@@ -1081,7 +1089,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     const esPct = (t.tipo_promocion || "NINGUNA") === "DESCUENTO_PCT";
                     const esFijo = (t.tipo_promocion || "NINGUNA") === "PRECIO_PROMO";
                     const valorPromo = (t.valor_promocion === null || t.valor_promocion === undefined)
-                        ? "" : Math.round(Number(t.valor_promocion) * 100) / 100;
+                        ? "" : formatPrecioTier(t.valor_promocion);
 
                     tr.innerHTML = `
                         <td class="py-2.5 px-3">
@@ -1092,7 +1100,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         <td class="py-2.5 px-3">
                             <div class="flex items-center gap-1">
                                 <span class="text-slate-400 font-bold">$</span>
-                                <input type="number" min="1" step="1" value="${Math.round(Number(t.precio) || 0)}"
+                                <input type="number" min="1" step="any" value="${formatPrecioTier(t.precio)}"
                                        id="tier-precio-${escHtmlTier(t.canal)}"
                                        class="w-24 px-2.5 py-1 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500">
                             </div>
@@ -1104,7 +1112,7 @@ document.addEventListener("DOMContentLoaded", () => {
                             </select>
                         </td>
                         <td class="py-2.5 px-3">
-                            <input type="number" min="0" step="1" value="${valorPromo}"
+                            <input type="number" min="0" step="any" value="${valorPromo}"
                                    id="tier-valor-promo-${escHtmlTier(t.canal)}"
                                    placeholder="${esPct ? '% (ej. 20)' : (esFijo ? '$ promo' : '')}"
                                    ${(esPct || esFijo) ? '' : 'disabled'}

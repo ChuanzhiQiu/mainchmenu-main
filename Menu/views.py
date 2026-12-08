@@ -475,11 +475,20 @@ def confirmar_orden(request, id):
         # 3. Actualizar tipo de pago y estado
         orden.estado = Orden.ESTADO_COMPLETADA
         if data.get("tipo_pago"):
-            orden.tipo_pago = data.get("tipo_pago")
+            nuevo_tipo_pago = str(data.get("tipo_pago")).strip()
+            # Blindaje de caja: las plataformas de delivery jamás se liquidan contra
+            # el efectivo del cajón, ni siquiera desde el checkout del KDS.
+            if orden.canal_venta in (Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA):
+                orden.tipo_pago = PAGO_DELIVERY_CODE
+            else:
+                orden.tipo_pago = nuevo_tipo_pago
 
-        # 4. Manejo de descuento: Respetar montos fijos CLP (no porcentajes)
-        # Prevenir inflación por descuentos negativos o corrupción por valores no-finitos (inf/nan)
-        if isinstance(data, dict) and "descuento" in data and data.get("descuento") is not None:
+        # 4. Manejo de descuento MANUAL: Respetar montos fijos CLP (no porcentajes)
+        # Prevenir inflación por descuentos negativos o corrupción por valores no-finitos
+        # (inf/nan). NUNCA se toca `orden.descuento_promocion`: el descuento automático
+        # de promociones de canal se mantiene intacto para no perder la promoción.
+        if isinstance(data, dict) and "descuento" in data and data.get("descuento") is not None \
+                and not isinstance(data.get("descuento"), bool):
             raw_descuento = data.get("descuento")
         else:
             raw_descuento = orden.descuento if orden.descuento is not None else Decimal('0.00')
@@ -489,23 +498,24 @@ def confirmar_orden(request, id):
             if not descuento_num.is_finite() or descuento_num < 0:
                 descuento_num = Decimal('0.00')
         except (ValueError, TypeError, InvalidOperation):
-            descuento_num = Decimal(str(orden.descuento or 0))
+            descuento_num = Orden._descuento_seguro(orden.descuento)
 
-        orden.descuento = max(Decimal('0.00'), descuento_num)
+        orden.descuento = max(Decimal('0.00'), descuento_num).quantize(
+            Decimal('0.01'), rounding=ROUND_HALF_UP
+        )
 
         # 5. Idempotencia de timestamp: no sobreescribir si ya estaba completada (TC-C04-02)
         if not orden.fecha_completada:
             orden.fecha_completada = timezone.now()
 
-        # 6. Recalcular total con descuento en CLP
-        subtotal = sum((item.subtotal for item in orden.items.all()), Decimal('0.00'))
-        orden.monto_total = max(
-            Decimal('0.00'),
-            (subtotal - orden.descuento).quantize(Decimal('0.01'))
-        )
+        # 6. Recalcular total = subtotal - (descuento manual + descuento promoción)
+        orden.monto_total = orden.calcular_total()
 
         # Guardar estado de la orden
-        orden.save(update_fields=["estado", "tipo_pago", "descuento", "monto_total", "fecha_completada"])
+        orden._skip_total_recalc = True
+        orden.save(update_fields=[
+            "estado", "tipo_pago", "descuento", "monto_total", "fecha_completada"
+        ])
 
         # 7. Ejecutar hook de deducción de stock atómica (F10 / F11)
         #    Solo si el restaurante tiene habilitado el módulo de inventario.
@@ -597,9 +607,10 @@ def eliminar_orden(request, id=None):
         with transaction.atomic():
             orden = get_object_or_404(Orden, id=id, restaurante=restaurante)
             orden.estado = Orden.ESTADO_ELIMINADA
-            orden.descuento = 0
+            orden.descuento = Decimal('0.00')
+            orden.descuento_promocion = Decimal('0.00')
             orden.tipo_pago = 'No especificado'  # Valor predeterminado válido
-            orden.save(update_fields=["estado", "descuento", "tipo_pago"])
+            orden.save(update_fields=["estado", "descuento", "descuento_promocion", "tipo_pago"])
             return JsonResponse({"success": True, "message": f"La orden {orden.id} fue eliminada exitosamente."})
     except Http404:
         return JsonResponse({"success": False, "error": "Orden no encontrada.", "message": "Orden no encontrada."}, status=404)
@@ -745,17 +756,20 @@ def crear_orden(request):
         tipo_servicio = str(data.get("tipo_servicio") or ("salon" if mesa else "mostrador")).strip() or "mostrador"
         if not modulo_salones_habilitado and tipo_servicio == "salon":
             tipo_servicio = "mostrador"
-        # Los canales de entrega fuerzan siempre el tipo de servicio 'delivery'.
+        # Los canales de entrega fuerzan siempre el tipo de servicio 'delivery' y
+        # NUNCA ocupan una mesa de salón, ni siquiera con un `mesa_id` obsoleto.
         if tipo_servicio_forzado:
             tipo_servicio = tipo_servicio_forzado
+        if canal_venta in canales_delivery:
+            mesa = None
 
         # 3. Validar descuento manual (Decimal estricto: no negativo, finito y numérico)
+        # Se aceptan números JSON (int/float) y strings numéricos, convirtiendo siempre
+        # vía Decimal(str(...)) para jamás operar aritmética en punto flotante.
         raw_descuento = data.get("descuento")
         descuento_manual = Decimal('0.00')
-        if raw_descuento is not None and str(raw_descuento).strip() != "":
+        if raw_descuento is not None and not isinstance(raw_descuento, bool) and str(raw_descuento).strip() != "":
             try:
-                if isinstance(raw_descuento, float):
-                    raise InvalidOperation
                 descuento_manual = Decimal(str(raw_descuento).strip())
                 if not descuento_manual.is_finite() or descuento_manual < Decimal('0'):
                     raise InvalidOperation
@@ -766,6 +780,12 @@ def crear_orden(request):
                     return JsonResponse({"success": False, "message": msg}, status=400)
                 messages.error(request, msg)
                 return redirect("Menu:crear_orden")
+        elif isinstance(raw_descuento, bool):
+            msg = "El descuento debe ser un valor numérico válido y no negativo."
+            if is_json or is_ajax:
+                return JsonResponse({"success": False, "message": msg}, status=400)
+            messages.error(request, msg)
+            return redirect("Menu:crear_orden")
 
         # 4. Parse y validación de items
         items_payload = data.get("items")
@@ -983,13 +1003,25 @@ def crear_orden(request):
         descuento_promos = sum(
             (res["descuento_promocion"] for _, _, _, res in items_resueltos), Decimal('0.00')
         )
+        # Descuento manual del cajero y descuento automático de promociones se
+        # persisten en campos separados para no perder la promoción al cobrar.
+        descuento_promocion_orden = min(
+            subtotal_bruto,
+            descuento_promos.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+        )
+        descuento_manual_orden = min(
+            max(Decimal('0.00'), subtotal_bruto - descuento_promocion_orden),
+            descuento_manual.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+        )
         descuento_total = min(
             subtotal_bruto,
-            (descuento_manual + descuento_promos).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            (descuento_manual_orden + descuento_promocion_orden).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
         )
         monto_total_calculado = max(
             Decimal('0.00'),
-            (subtotal_bruto - descuento_total).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+            (subtotal_bruto - descuento_manual_orden - descuento_promocion_orden).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP
+            ),
         )
 
         # 6. Creación atómica de la orden con Price Tiers, restaurante, cajero y turno
@@ -1039,7 +1071,8 @@ def crear_orden(request):
                     cliente=cliente,
                     canal_venta=canal_venta,
                     tipo_pago=tipo_pago,
-                    descuento=descuento_total,
+                    descuento=descuento_manual_orden,
+                    descuento_promocion=descuento_promocion_orden,
                     monto_total=monto_total_calculado,
                     cajero=cajero,
                     turno=turno,
@@ -1065,10 +1098,11 @@ def crear_orden(request):
                 OrdenItem.objects.bulk_create(orden_items)
 
                 # El total se persiste ya calculado (precio de canal + promos - descuento).
-                nueva_orden.descuento = descuento_total
+                nueva_orden.descuento = descuento_manual_orden
+                nueva_orden.descuento_promocion = descuento_promocion_orden
                 nueva_orden.monto_total = monto_total_calculado
                 nueva_orden._skip_total_recalc = True
-                nueva_orden.save(update_fields=["descuento", "monto_total"])
+                nueva_orden.save(update_fields=["descuento", "descuento_promocion", "monto_total"])
 
                 try:
                     res_print = imprimir_comanda(nueva_orden)
@@ -1084,8 +1118,8 @@ def crear_orden(request):
                         "mensaje": "Orden creada con éxito",
                         "canal_venta": nueva_orden.canal_venta,
                         "tipo_pago": nueva_orden.tipo_pago,
-                        "descuento_manual": str(descuento_manual),
-                        "descuento_promocion": str(descuento_promos),
+                        "descuento_manual": str(descuento_manual_orden),
+                        "descuento_promocion": str(descuento_promocion_orden),
                         "descuento_total": str(descuento_total),
                     }, status=201)
 

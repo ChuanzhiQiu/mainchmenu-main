@@ -1,4 +1,4 @@
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import uuid
 from django.db import models
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
@@ -677,6 +677,15 @@ class Orden(models.Model):
     )
     monto_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     descuento = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), blank=True)
+    descuento_promocion = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        blank=True,
+        verbose_name="Descuento por Promoción de Canal",
+        help_text="Descuento automático de promociones por canal (2X1, %, PRECIO_PROMO). "
+                  "Se preserva al confirmar la orden para no perder la promoción."
+    )
     order_id_externo = models.CharField(
         max_length=100,
         blank=True,
@@ -757,22 +766,42 @@ class Orden(models.Model):
         """Determina si la comanda proviene de canales de delivery."""
         return self.canal_venta in [self.CANAL_UBER_EATS, self.CANAL_PEDIDOS_YA, self.CANAL_DELIVERY]
 
+    @staticmethod
+    def _descuento_seguro(valor):
+        """Normaliza un descuento monetario para cálculo: None/negativo/no finito -> 0.00."""
+        try:
+            raw = Decimal(str(valor if valor is not None else 0))
+        except (ValueError, TypeError, InvalidOperation):
+            return Decimal('0.00')
+        if not raw.is_finite() or raw < 0:
+            return Decimal('0.00')
+        return raw
+
+    @staticmethod
+    def _sanitizar_descuento(valor, max_descuento):
+        """Sanitiza un campo monetario de descuento antes de persistir."""
+        if valor is None:
+            return Decimal('0.00')
+        try:
+            val = Decimal(str(valor))
+        except (ValueError, TypeError, InvalidOperation):
+            return Decimal('0.00')
+        if not val.is_finite() or val < 0:
+            return Decimal('0.00')
+        if val > max_descuento:
+            return max_descuento
+        return val
+
     def calcular_total(self):
         subtotal = sum(
             (item.subtotal for item in self.items.all()),
             Decimal('0.00')
         )
-        try:
-            raw_desc = Decimal(str(self.descuento or 0))
-            if not raw_desc.is_finite() or raw_desc < 0:
-                descuento = Decimal('0.00')
-            else:
-                descuento = raw_desc
-        except (ValueError, TypeError, InvalidOperation):
-            descuento = Decimal('0.00')
-        total_con_descuento = subtotal - descuento
+        descuento_manual = self._descuento_seguro(self.descuento)
+        descuento_promo = self._descuento_seguro(self.descuento_promocion)
+        total_con_descuento = subtotal - (descuento_manual + descuento_promo)
         total = max(total_con_descuento, Decimal('0.00'))
-        return total.quantize(Decimal('0.01'))
+        return total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
     objects = TenantManager()
     all_objects = models.Manager()
@@ -787,19 +816,8 @@ class Orden(models.Model):
             self.restaurante_id = get_default_restaurante()
         # Límite máximo representable en DecimalField(max_digits=12, decimal_places=2)
         max_descuento = Decimal('9999999999.99')
-        if self.descuento is None:
-            self.descuento = Decimal('0.00')
-        else:
-            try:
-                val = Decimal(str(self.descuento))
-                if not val.is_finite() or val < 0:
-                    self.descuento = Decimal('0.00')
-                elif val > max_descuento:
-                    self.descuento = max_descuento
-                else:
-                    self.descuento = val
-            except (ValueError, TypeError, InvalidOperation):
-                self.descuento = Decimal('0.00')
+        self.descuento = self._sanitizar_descuento(self.descuento, max_descuento)
+        self.descuento_promocion = self._sanitizar_descuento(self.descuento_promocion, max_descuento)
         update_fields = kwargs.get('update_fields')
         skip_recalc = getattr(self, '_skip_total_recalc', False)
         if self.pk and not skip_recalc and (update_fields is None or 'monto_total' in update_fields):
