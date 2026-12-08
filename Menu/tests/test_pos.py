@@ -791,8 +791,8 @@ class MultiTenancyAndDeliveryIntegrationTests(TestCase):
         self.assertEqual(Orden.objects.filter(order_id_externo="UBER-DUP-1122").count(), 1)
 
     def test_pos_channel_restriction_cashier_blocked_from_delivery(self):
-        """Verifica que un cajero no autenticado o no-admin reciba 403 al crear orden por canal Delivery."""
-        # Intento de cajero de crear orden manual por UberEats
+        """Un cajero sin turno abierto no puede cerrar pedidos manuales (exige turno)."""
+        # Intento de cajero sin turno de caja abierto.
         resp = self.client.post(
             "/pedidos/crear/",
             data=json.dumps({
@@ -803,8 +803,12 @@ class MultiTenancyAndDeliveryIntegrationTests(TestCase):
             }),
             content_type="application/json"
         )
-        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.status_code, 400)
         self.assertFalse(resp.json()["success"])
+        self.assertIn("turno", resp.json()["message"].lower())
+        self.assertFalse(
+            Orden.objects.filter(cliente="Intento Cajero").exists()
+        )
 
         # Mismo intento con Admin autenticado: permitido
         self.client.login(username="Mainch", password="Mainch1valpo")

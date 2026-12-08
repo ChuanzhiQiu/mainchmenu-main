@@ -3,8 +3,9 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.conf import settings
 from .models import (
     Plato, Orden, Menu, OrdenItem, Insumo, RecetaItem, MovimientoStock,
-    Restaurante, PlatoPrecioCanal, Terminal, Cajero, TurnoCaja, Mesa, Area,
-    CredencialRestaurante, Categoria, get_restaurante_de_usuario
+    Restaurante, PlatoPrecioCanal, MenuPrecioCanal, Terminal, Cajero, TurnoCaja,
+    Mesa, Area, CredencialRestaurante, Categoria, get_restaurante_de_usuario,
+    PROMO_CHOICES, PROMO_NINGUNA
 )
 from django.http import JsonResponse, Http404, HttpResponseForbidden, HttpResponse
 from django.contrib import messages
@@ -17,7 +18,7 @@ from .utils import imprimir_comanda
 from django.core.exceptions import ValidationError
 from django.db import transaction, IntegrityError
 from itertools import groupby
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from django.db.models import (
     Sum, Count, Q, F, Value, DecimalField, IntegerField, Subquery, OuterRef,
     ExpressionWrapper
@@ -27,6 +28,12 @@ from django.db.models.functions import TruncDay, Coalesce
 from collections import Counter
 from Menu.services.inventory_service import descontar_stock_orden
 from Menu.services.delivery_service import procesar_orden_delivery_externa
+from Menu.services.pricing_service import (
+    etiqueta_promocion,
+    resolver_precio_y_promo_item,
+    serializar_precios_canales_pos,
+    validar_promocion_campos,
+)
 from Menu.services.uber_eats_service import sincronizar_estado_tienda_por_turno
 from Menu.module_gates import module_required
 from src.ai_forecast.config import detectar_configuracion_ia
@@ -39,6 +46,9 @@ from django.db.models.functions import ExtractHour
 logger = logging.getLogger(__name__)
 
 _NUMERO_CARTA_RE = re.compile(r'^\d+(?:\.\d+)?$')
+
+# Código de pago usado para liquidar pedidos de plataformas y delivery propio.
+PAGO_DELIVERY_CODE = 'Delivery'
 
 
 def _plato_sort_key(plato):
@@ -665,11 +675,19 @@ def crear_orden(request):
 
         cliente = data.get("cliente")
         canal_venta = str(data.get("canal_venta") or data.get("canal") or "Local").strip() or "Local"
-        tipo_pago = str(data.get("tipo_pago") or "Efectivo").strip() or "Efectivo"
+        tipo_pago = str(data.get("tipo_pago") or "").strip()
 
-        # Restricción RBAC: Canales de delivery exclusivos para Administrador
         canales_delivery = [Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA, Orden.CANAL_DELIVERY]
+        canales_validos = {choice[0] for choice in Orden.CANAL_CHOICES}
         es_admin = request.user.is_authenticated and request.user.is_staff
+
+        # 1-bis. Validar el canal de venta contra las opciones declaradas por el modelo.
+        if canal_venta not in canales_validos:
+            msg = f"Canal de venta inválido: '{canal_venta}'."
+            if is_json or is_ajax:
+                return JsonResponse({"success": False, "message": msg}, status=400)
+            messages.error(request, msg)
+            return redirect("Menu:crear_orden")
 
         # Módulo Delivery deshabilitado: ningún canal de delivery es aceptado.
         if canal_venta in canales_delivery and not modulo_delivery_habilitado:
@@ -679,10 +697,24 @@ def crear_orden(request):
             messages.error(request, msg)
             return redirect("Menu:crear_orden")
 
-        if canal_venta in canales_delivery and not es_admin:
-            msg = "El registro manual de pedidos por Delivery (Uber Eats, Pedidos Ya) está restringido a administradores."
+        # 1-ter. Blindaje de caja (Sección 3 AGENTS.md): las plataformas de delivery
+        # jamás pueden liquidarse contra el efectivo del cajón del restaurante.
+        if canal_venta in (Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA):
+            tipo_pago = PAGO_DELIVERY_CODE
+            tipo_servicio_forzado = "delivery"
+        elif canal_venta == Orden.CANAL_DELIVERY:
+            tipo_servicio_forzado = "delivery"
+            if not tipo_pago:
+                tipo_pago = PAGO_DELIVERY_CODE
+        else:
+            tipo_servicio_forzado = None
+            if not tipo_pago:
+                tipo_pago = "Efectivo"
+
+        if tipo_pago not in {choice[0] for choice in Orden.PAGO_CHOICES}:
+            msg = f"Tipo de pago inválido: '{tipo_pago}'."
             if is_json or is_ajax:
-                return JsonResponse({"success": False, "message": msg}, status=403)
+                return JsonResponse({"success": False, "message": msg}, status=400)
             messages.error(request, msg)
             return redirect("Menu:crear_orden")
 
@@ -713,22 +745,23 @@ def crear_orden(request):
         tipo_servicio = str(data.get("tipo_servicio") or ("salon" if mesa else "mostrador")).strip() or "mostrador"
         if not modulo_salones_habilitado and tipo_servicio == "salon":
             tipo_servicio = "mostrador"
+        # Los canales de entrega fuerzan siempre el tipo de servicio 'delivery'.
+        if tipo_servicio_forzado:
+            tipo_servicio = tipo_servicio_forzado
 
-        # 3. Validar descuento (no negativo, numérico finito)
+        # 3. Validar descuento manual (Decimal estricto: no negativo, finito y numérico)
         raw_descuento = data.get("descuento")
-        if raw_descuento is None or str(raw_descuento).strip() == "":
-            descuento = 0.0
-        else:
+        descuento_manual = Decimal('0.00')
+        if raw_descuento is not None and str(raw_descuento).strip() != "":
             try:
-                descuento = float(raw_descuento)
-                if math.isnan(descuento) or math.isinf(descuento) or descuento < 0:
-                    msg = "El descuento no puede ser negativo ni infinito."
-                    if is_json or is_ajax:
-                        return JsonResponse({"success": False, "message": msg}, status=400)
-                    messages.error(request, msg)
-                    return redirect("Menu:crear_orden")
-            except (ValueError, TypeError):
-                msg = "El descuento debe ser un valor numérico válido."
+                if isinstance(raw_descuento, float):
+                    raise InvalidOperation
+                descuento_manual = Decimal(str(raw_descuento).strip())
+                if not descuento_manual.is_finite() or descuento_manual < Decimal('0'):
+                    raise InvalidOperation
+                descuento_manual = descuento_manual.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            except (InvalidOperation, ValueError, TypeError):
+                msg = "El descuento debe ser un valor numérico válido y no negativo."
                 if is_json or is_ajax:
                     return JsonResponse({"success": False, "message": msg}, status=400)
                 messages.error(request, msg)
@@ -888,7 +921,7 @@ def crear_orden(request):
             m.id: m
             for m in Menu.all_objects.filter(restaurante=restaurante, id__in=menu_ids_solicitados)
         }
-        precios_canal_map = {}
+        precios_canal_plato_map = {}
         if plato_ids_solicitados:
             for tier in PlatoPrecioCanal.objects.filter(
                 restaurante=restaurante,
@@ -896,7 +929,16 @@ def crear_orden(request):
                 disponible=True,
                 plato_id__in=plato_ids_solicitados,
             ):
-                precios_canal_map.setdefault(tier.plato_id, tier.precio)
+                precios_canal_plato_map[tier.plato_id] = tier
+        precios_canal_menu_map = {}
+        if menu_ids_solicitados:
+            for tier in MenuPrecioCanal.all_objects.filter(
+                restaurante=restaurante,
+                canal=canal_venta,
+                disponible=True,
+                menu_id__in=menu_ids_solicitados,
+            ):
+                precios_canal_menu_map[tier.menu_id] = tier
 
         def _error_item_faltante(tipo, obj_id, origen):
             if origen == "platos":
@@ -917,12 +959,10 @@ def crear_orden(request):
                         return JsonResponse({"success": False, "message": msg}, status=400)
                     messages.error(request, msg)
                     return redirect("Menu:crear_orden")
-                precio_tier = precios_canal_map.get(obj_id)
-                if precio_tier is not None and precio_tier > 0:
-                    precio_unitario = Decimal(str(precio_tier))
-                else:
-                    precio_unitario = Decimal(str(plato.valor))
-                items_resueltos.append(("plato", plato, cant, precio_unitario))
+                res = resolver_precio_y_promo_item(
+                    plato.valor, cant, precios_canal_plato_map.get(obj_id)
+                )
+                items_resueltos.append(("plato", plato, cant, res))
             else:
                 menu = menus_map.get(obj_id)
                 if menu is None:
@@ -931,7 +971,26 @@ def crear_orden(request):
                         return JsonResponse({"success": False, "message": msg}, status=400)
                     messages.error(request, msg)
                     return redirect("Menu:crear_orden")
-                items_resueltos.append(("menu", menu, cant, Decimal(str(menu.precio_menus))))
+                res = resolver_precio_y_promo_item(
+                    menu.precio_menus, cant, precios_canal_menu_map.get(obj_id)
+                )
+                items_resueltos.append(("menu", menu, cant, res))
+
+        # 5-bis. Totales con aritmética Decimal (precio de canal + promos + descuento manual).
+        subtotal_bruto = sum(
+            (res["subtotal_bruto"] for _, _, _, res in items_resueltos), Decimal('0.00')
+        )
+        descuento_promos = sum(
+            (res["descuento_promocion"] for _, _, _, res in items_resueltos), Decimal('0.00')
+        )
+        descuento_total = min(
+            subtotal_bruto,
+            (descuento_manual + descuento_promos).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+        )
+        monto_total_calculado = max(
+            Decimal('0.00'),
+            (subtotal_bruto - descuento_total).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+        )
 
         # 6. Creación atómica de la orden con Price Tiers, restaurante, cajero y turno
         try:
@@ -980,7 +1039,8 @@ def crear_orden(request):
                     cliente=cliente,
                     canal_venta=canal_venta,
                     tipo_pago=tipo_pago,
-                    descuento=descuento,
+                    descuento=descuento_total,
+                    monto_total=monto_total_calculado,
                     cajero=cajero,
                     turno=turno,
                     mesa=mesa,
@@ -998,22 +1058,17 @@ def crear_orden(request):
                         plato=obj if tipo == "plato" else None,
                         menu=obj if tipo == "menu" else None,
                         cantidad=cant,
-                        precio_unitario=precio_unitario,
+                        precio_unitario=res["precio_unitario"],
                     )
-                    for tipo, obj, cant, precio_unitario in items_resueltos
+                    for tipo, obj, cant, res in items_resueltos
                 ]
                 OrdenItem.objects.bulk_create(orden_items)
 
-                total = sum(
-                    (item.precio_unitario * item.cantidad for item in orden_items),
-                    Decimal('0.00'),
-                )
-                nueva_orden.monto_total = max(
-                    (total - nueva_orden.descuento).quantize(Decimal('0.01')),
-                    Decimal('0.00'),
-                )
+                # El total se persiste ya calculado (precio de canal + promos - descuento).
+                nueva_orden.descuento = descuento_total
+                nueva_orden.monto_total = monto_total_calculado
                 nueva_orden._skip_total_recalc = True
-                nueva_orden.save(update_fields=["monto_total"])
+                nueva_orden.save(update_fields=["descuento", "monto_total"])
 
                 try:
                     res_print = imprimir_comanda(nueva_orden)
@@ -1024,8 +1079,14 @@ def crear_orden(request):
                     return JsonResponse({
                         "success": True,
                         "orden_id": nueva_orden.id,
-                        "total": nueva_orden.monto_total,
-                        "mensaje": "Orden creada con éxito"
+                        "total": str(nueva_orden.monto_total),
+                        "monto_total": str(nueva_orden.monto_total),
+                        "mensaje": "Orden creada con éxito",
+                        "canal_venta": nueva_orden.canal_venta,
+                        "tipo_pago": nueva_orden.tipo_pago,
+                        "descuento_manual": str(descuento_manual),
+                        "descuento_promocion": str(descuento_promos),
+                        "descuento_total": str(descuento_total),
                     }, status=201)
 
                 messages.success(request, f"Orden #{nueva_orden.id} creada con éxito.")
@@ -1097,15 +1158,16 @@ def crear_orden(request):
         turno_abierto = TurnoCaja.all_objects.filter(
             restaurante=restaurante, estado=TurnoCaja.ESTADO_ABIERTO
         ).exists()
-    # El usuario de caja NO puede registrar pedidos por delivery
-    if es_admin:
+    # Canales ofrecidos en el POS: cajeros y administradores comparten el catálogo
+    # completo cuando el módulo de delivery está habilitado para el tenant.
+    canales_delivery_codes = {Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA, Orden.CANAL_DELIVERY}
+    if bool(getattr(restaurante, 'modulo_delivery', True)):
         canales_ventas = list(Orden.CANAL_CHOICES)
+        precios_canales_json = serializar_precios_canales_pos(restaurante)
     else:
-        canales_ventas = [c for c in Orden.CANAL_CHOICES if c[0] in [Orden.CANAL_LOCAL, Orden.CANAL_WHATSAPP]]
-    # Módulo de delivery apagado: los canales de plataformas no se ofrecen.
-    if not bool(getattr(restaurante, 'modulo_delivery', True)):
-        canales_delivery_codes = {Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA, Orden.CANAL_DELIVERY}
-        canales_ventas = [c for c in canales_ventas if c[0] not in canales_delivery_codes]
+        canales_ventas = [c for c in Orden.CANAL_CHOICES if c[0] not in canales_delivery_codes]
+        # Sin módulo de delivery no se ejecuta ninguna consulta extra de price tiers.
+        precios_canales_json = {'plato': {}, 'menu': {}}
 
     tipos_pago = Orden.PAGO_CHOICES
     return render(request, "Menu/pedidos_crear.html", {
@@ -1118,6 +1180,7 @@ def crear_orden(request):
         "es_admin": es_admin,
         "turno_abierto": turno_abierto,
         "restaurante": restaurante,
+        "precios_canales_json": precios_canales_json,
     })
 
 
@@ -1231,23 +1294,34 @@ def eliminar_ingrediente_receta(request, item_id):
 
 @admin_required
 @module_required('delivery', json_response=True)
+@admin_required
+@module_required('delivery', json_response=True)
 def obtener_price_tiers_plato(request, plato_id):
-    """Devuelve los precios configurados y SKUs externos por canal para un plato."""
+    """Devuelve precios, promociones y SKUs externos por canal para un plato."""
     restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
     plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)
-    tiers = PlatoPrecioCanal.objects.filter(plato=plato)
-    
+    tiers = PlatoPrecioCanal.objects.filter(restaurante=restaurante, plato=plato)
+
     canales_dict = {tier.canal: tier for tier in tiers}
     resultado = []
-    
+
     for canal_code, canal_name in PlatoPrecioCanal.CANAL_CHOICES:
         tier = canales_dict.get(canal_code)
         resultado.append({
             "canal": canal_code,
             "canal_nombre": canal_name,
-            "precio": float(tier.precio) if tier else float(plato.valor),
+            "precio": format(Decimal(str(tier.precio)), 'f') if tier else format(Decimal(str(plato.valor)), 'f'),
             "sku_externo": tier.sku_externo if tier else f"SKU-{plato.id}-{canal_code.upper()}",
-            "disponible": tier.disponible if tier else True
+            "disponible": tier.disponible if tier else True,
+            "tipo_promocion": (tier.tipo_promocion if tier else PROMO_NINGUNA) or PROMO_NINGUNA,
+            "valor_promocion": (
+                format(Decimal(str(tier.valor_promocion)), 'f')
+                if tier and tier.valor_promocion is not None else None
+            ),
+            "etiqueta_promocion": etiqueta_promocion(
+                (tier.tipo_promocion if tier else PROMO_NINGUNA),
+                tier.valor_promocion if tier else None,
+            ),
         })
 
     return JsonResponse({
@@ -1255,53 +1329,167 @@ def obtener_price_tiers_plato(request, plato_id):
         "plato": {
             "id": plato.id,
             "nombre": plato.nombre,
-            "precio_base": float(plato.valor)
+            "precio_base": format(Decimal(str(plato.valor)), 'f'),
         },
-        "tiers": resultado
+        "tiers": resultado,
+        "promo_choices": [{"value": choice[0], "label": choice[1]} for choice in PROMO_CHOICES],
     })
 
 
 @admin_required
 @module_required('delivery', json_response=True)
 def guardar_price_tier_plato(request, plato_id):
-    """Guarda o actualiza el precio y SKU externo de un plato para un canal específico."""
+    """Guarda precio, promoción y SKU externo de un plato para un canal específico."""
     if request.method != "POST":
         return JsonResponse({"success": False, "message": "Método no permitido. Use POST."}, status=405)
 
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+    data = json.loads(request.body) if request.body and request.content_type == "application/json" else request.POST
+    plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)
+    canal = (data.get("canal") or "").strip()
+    precio_raw = data.get("precio")
+    sku_externo = (data.get("sku_externo") or "").strip()
+    disponible = data.get("disponible", True)
+    tipo_promocion = (data.get("tipo_promocion") or PROMO_NINGUNA).strip() or PROMO_NINGUNA
+    valor_promocion_raw = data.get("valor_promocion")
+
+    if not canal or precio_raw is None or str(precio_raw).strip() == "":
+        return JsonResponse({"success": False, "message": "Canal y precio son obligatorios."}, status=400)
+
+    canales_validos = {choice[0] for choice in PlatoPrecioCanal.CANAL_CHOICES}
+    if canal not in canales_validos:
+        return JsonResponse({"success": False, "message": f"Canal inválido: '{canal}'."}, status=400)
+
     try:
-        restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
-        data = json.loads(request.body) if request.body and request.content_type == "application/json" else request.POST
-        plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)
-        canal = data.get("canal")
-        precio_raw = data.get("precio")
-        sku_externo = (data.get("sku_externo") or "").strip()
-        disponible = data.get("disponible", True)
+        precio = Decimal(str(precio_raw).strip())
+    except (InvalidOperation, ValueError, TypeError):
+        return JsonResponse({"success": False, "message": "El precio debe ser un número decimal válido."}, status=400)
 
-        if not canal or precio_raw is None:
+    if not precio.is_finite() or precio <= Decimal('0'):
+        return JsonResponse({"success": False, "message": "El precio debe ser mayor a 0."}, status=400)
+    precio = precio.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
-            return JsonResponse({"success": False, "message": "Canal y precio son obligatorios."}, status=400)
+    try:
+        valor_promocion = validar_promocion_campos(precio, tipo_promocion, valor_promocion_raw)
+    except ValueError as promo_err:
+        return JsonResponse({"success": False, "message": str(promo_err)}, status=400)
 
-        precio = float(precio_raw)
-        if precio <= 0:
-            return JsonResponse({"success": False, "message": "El precio debe ser mayor a 0."}, status=400)
+    PlatoPrecioCanal.objects.update_or_create(
+        restaurante=restaurante,
+        plato=plato,
+        canal=canal,
+        defaults={
+            "precio": precio,
+            "sku_externo": sku_externo,
+            "disponible": bool(disponible),
+            "tipo_promocion": tipo_promocion,
+            "valor_promocion": valor_promocion,
+        }
+    )
 
-        tier, created = PlatoPrecioCanal.objects.update_or_create(
-            plato=plato,
-            canal=canal,
-            defaults={
-                "precio": precio,
-                "sku_externo": sku_externo,
-                "disponible": bool(disponible)
-            }
-        )
+    return JsonResponse({
+        "success": True,
+        "message": f"Price tier para {canal} guardado exitosamente."
+    })
 
-        return JsonResponse({
-            "success": True,
-            "message": f"Price tier para {canal} guardado exitosamente."
+
+@admin_required
+@module_required('delivery', json_response=True)
+def obtener_price_tiers_menu(request, menu_id):
+    """Devuelve precios, promociones y SKUs externos por canal para un menú/combo."""
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+    menu = get_object_or_404(Menu, id=menu_id, restaurante=restaurante)
+    tiers = MenuPrecioCanal.all_objects.filter(restaurante=restaurante, menu=menu)
+
+    canales_dict = {tier.canal: tier for tier in tiers}
+    resultado = []
+
+    for canal_code, canal_name in MenuPrecioCanal.CANAL_CHOICES:
+        tier = canales_dict.get(canal_code)
+        resultado.append({
+            "canal": canal_code,
+            "canal_nombre": canal_name,
+            "precio": format(Decimal(str(tier.precio)), 'f') if tier else format(Decimal(str(menu.precio_menus)), 'f'),
+            "sku_externo": tier.sku_externo if tier else f"SKU-MENU-{menu.id}-{canal_code.upper()}",
+            "disponible": tier.disponible if tier else True,
+            "tipo_promocion": (tier.tipo_promocion if tier else PROMO_NINGUNA) or PROMO_NINGUNA,
+            "valor_promocion": (
+                format(Decimal(str(tier.valor_promocion)), 'f')
+                if tier and tier.valor_promocion is not None else None
+            ),
+            "etiqueta_promocion": etiqueta_promocion(
+                (tier.tipo_promocion if tier else PROMO_NINGUNA),
+                tier.valor_promocion if tier else None,
+            ),
         })
-    except Exception as e:
-        logger.exception("Error guardando price tier: %s", e)
-        return JsonResponse({"success": False, "message": f"Error: {str(e)}"}, status=500)
+
+    return JsonResponse({
+        "success": True,
+        "menu": {
+            "id": menu.id,
+            "nombre": menu.nombre,
+            "precio_base": format(Decimal(str(menu.precio_menus)), 'f'),
+        },
+        "tiers": resultado,
+        "promo_choices": [{"value": choice[0], "label": choice[1]} for choice in PROMO_CHOICES],
+    })
+
+
+@admin_required
+@module_required('delivery', json_response=True)
+def guardar_price_tier_menu(request, menu_id):
+    """Guarda precio, promoción y SKU externo de un menú para un canal específico."""
+    if request.method != "POST":
+        return JsonResponse({"success": False, "message": "Método no permitido. Use POST."}, status=405)
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+    data = json.loads(request.body) if request.body and request.content_type == "application/json" else request.POST
+    menu = get_object_or_404(Menu, id=menu_id, restaurante=restaurante)
+    canal = (data.get("canal") or "").strip()
+    precio_raw = data.get("precio")
+    sku_externo = (data.get("sku_externo") or "").strip()
+    disponible = data.get("disponible", True)
+    tipo_promocion = (data.get("tipo_promocion") or PROMO_NINGUNA).strip() or PROMO_NINGUNA
+    valor_promocion_raw = data.get("valor_promocion")
+
+    if not canal or precio_raw is None or str(precio_raw).strip() == "":
+        return JsonResponse({"success": False, "message": "Canal y precio son obligatorios."}, status=400)
+
+    canales_validos = {choice[0] for choice in MenuPrecioCanal.CANAL_CHOICES}
+    if canal not in canales_validos:
+        return JsonResponse({"success": False, "message": f"Canal inválido: '{canal}'."}, status=400)
+
+    try:
+        precio = Decimal(str(precio_raw).strip())
+    except (InvalidOperation, ValueError, TypeError):
+        return JsonResponse({"success": False, "message": "El precio debe ser un número decimal válido."}, status=400)
+
+    if not precio.is_finite() or precio <= Decimal('0'):
+        return JsonResponse({"success": False, "message": "El precio debe ser mayor a 0."}, status=400)
+    precio = precio.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+    try:
+        valor_promocion = validar_promocion_campos(precio, tipo_promocion, valor_promocion_raw)
+    except ValueError as promo_err:
+        return JsonResponse({"success": False, "message": str(promo_err)}, status=400)
+
+    MenuPrecioCanal.all_objects.update_or_create(
+        restaurante=restaurante,
+        menu=menu,
+        canal=canal,
+        defaults={
+            "precio": precio,
+            "sku_externo": sku_externo,
+            "disponible": bool(disponible),
+            "tipo_promocion": tipo_promocion,
+            "valor_promocion": valor_promocion,
+        }
+    )
+
+    return JsonResponse({
+        "success": True,
+        "message": f"Price tier para {canal} guardado exitosamente."
+    })
 
 
 # -------------------- API WEBHOOKS DELIVERY (UBER EATS / PEDIDOS YA) --------------------

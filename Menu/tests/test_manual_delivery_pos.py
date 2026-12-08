@@ -1,0 +1,508 @@
+"""
+TDD Fase 2: delivery manual desde el POS con precios por canal, promociones
+y bloqueo estricto del cajón de efectivo.
+
+Cubre:
+1. Cajero (no staff) con ``TurnoCaja`` abierto puede crear órdenes UberEats,
+   PedidosYa y Delivery propio cuando ``modulo_delivery=True``.
+2. Blindaje de caja: UberEats/PedidosYa fuerzan ``tipo_pago='Delivery'`` y
+   ``tipo_servicio='delivery'`` aunque el cliente envíe ``'Efectivo'``.
+3. Descuento manual (``Decimal``) + promociones por canal (``2X1``, ``%``,
+   ``PRECIO_PROMO``) aplicadas a platos y menús, con total clampado a >= 0.
+4. ``modulo_delivery=False`` sigue bloqueando canales de delivery (403) y
+   ocultándolos del POS.
+5. APIs de price tiers de plato y de menú: ``Decimal``, promociones válidas,
+   rechazo de valores inválidos (400) y aislamiento cross-tenant (404).
+"""
+
+import json
+from decimal import Decimal
+
+from django.contrib.auth.models import User
+from django.test import TestCase
+
+from Menu.models import (
+    Cajero,
+    Insumo,
+    Menu as MenuCombo,
+    MenuPrecioCanal,
+    Orden,
+    OrdenItem,
+    Plato,
+    PlatoPrecioCanal,
+    RecetaItem,
+    Restaurante,
+    TurnoCaja,
+)
+from Menu.services.inventory_service import descontar_stock_orden
+
+
+class ManualDeliveryBaseTestCase(TestCase):
+    """Tenant A con cajero + turno abierto, tenant B para pruebas cross-tenant."""
+
+    def setUp(self):
+        self.client = self.client_class()
+
+        self.tenant = Restaurante.objects.create(
+            nombre="Delivery Manual A", slug="delivery-manual-a"
+        )
+        self.otro = Restaurante.objects.create(
+            nombre="Delivery Manual B", slug="delivery-manual-b"
+        )
+
+        self.cajero = Cajero.objects.create(
+            restaurante=self.tenant,
+            nombre="Cajero Turno",
+            codigo_empleado="CAJ-DLV",
+        )
+        self.cajero.set_pin("1234")
+        self.cajero.save()
+
+        self.turno = TurnoCaja.objects.create(
+            restaurante=self.tenant,
+            cajero=self.cajero,
+            estado=TurnoCaja.ESTADO_ABIERTO,
+        )
+
+        self.plato = Plato.objects.create(
+            restaurante=self.tenant, nombre="Churrasco Italiano", valor=Decimal("7000.00")
+        )
+        self.plato_otro = Plato.objects.create(
+            restaurante=self.otro, nombre="Plato Tenant B", valor=Decimal("5000.00")
+        )
+        self.menu_otro = MenuCombo.objects.create(
+            restaurante=self.otro, nombre="Menu Tenant B", precio_menus=Decimal("6000.00")
+        )
+
+        self.admin = User.objects.create_superuser(
+            username="delivery_admin", password="password123", email="dlv@test.cl"
+        )
+        self.activar_sesion(self.tenant)
+
+    # ------------------------------------------------------------------ helpers
+    def activar_sesion(self, tenant, con_turno=True):
+        session = self.client.session
+        session["restaurante_id"] = tenant.id
+        session["active_tenant_slug"] = tenant.slug
+        if con_turno:
+            session["cajero_id"] = self.cajero.id
+            session["turno_id"] = self.turno.id
+        else:
+            session.pop("cajero_id", None)
+            session.pop("turno_id", None)
+        session.pop("cajero_bloqueado", None)
+        session.save()
+
+    def post_orden(self, **overrides):
+        payload = {
+            "cliente": "Cliente Delivery",
+            "items": [{"tipo": "plato", "id": self.plato.id, "cantidad": 1}],
+        }
+        payload.update(overrides)
+        return self.client.post(
+            f"/r/{self.tenant.slug}/pedidos/crear/",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def orden_creada(self, resp):
+        return Orden.all_objects.get(id=resp.json()["orden_id"])
+
+
+class CajeroPuedeCrearDeliveryManualTests(ManualDeliveryBaseTestCase):
+    def test_cajero_crea_orden_ubereats(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_UBER_EATS)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.canal_venta, Orden.CANAL_UBER_EATS)
+        self.assertEqual(orden.cajero_id, self.cajero.id)
+        self.assertEqual(orden.turno_id, self.turno.id)
+
+    def test_cajero_crea_orden_pedidosya(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_PEDIDOS_YA)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(self.orden_creada(resp).canal_venta, Orden.CANAL_PEDIDOS_YA)
+
+    def test_cajero_crea_orden_delivery_propio(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_DELIVERY)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.canal_venta, Orden.CANAL_DELIVERY)
+        self.assertEqual(orden.tipo_servicio, "delivery")
+
+    def test_canal_invalido_devuelve_400(self):
+        resp = self.post_orden(canal_venta="Rappi")
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertFalse(resp.json()["success"])
+
+    def test_cajero_sin_turno_abierto_no_puede_crear_delivery(self):
+        self.activar_sesion(self.tenant, con_turno=False)
+        resp = self.post_orden(canal_venta=Orden.CANAL_UBER_EATS)
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertIn("turno", resp.json()["message"].lower())
+
+
+class BlindajeCajaTests(ManualDeliveryBaseTestCase):
+    def test_ubereats_fuerza_pago_delivery_ignorando_efectivo(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_UBER_EATS, tipo_pago="Efectivo")
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.tipo_pago, Orden.CANAL_DELIVERY)
+        self.assertEqual(orden.tipo_servicio, "delivery")
+        self.assertEqual(self.turno.calcular_ventas_efectivo(), Decimal("0.00"))
+        self.assertEqual(resp.json()["tipo_pago"], Orden.CANAL_DELIVERY)
+
+    def test_pedidosya_fuerza_pago_delivery_ignorando_efectivo(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_PEDIDOS_YA, tipo_pago="Efectivo")
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.tipo_pago, Orden.CANAL_DELIVERY)
+        self.assertEqual(orden.tipo_servicio, "delivery")
+        self.assertEqual(self.turno.calcular_ventas_efectivo(), Decimal("0.00"))
+
+    def test_delivery_propio_acepta_efectivo(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_DELIVERY, tipo_pago="Efectivo")
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.tipo_pago, "Efectivo")
+        self.assertEqual(orden.tipo_servicio, "delivery")
+        self.assertEqual(orden.monto_total, Decimal("7000.00"))
+        self.assertEqual(self.turno.calcular_ventas_efectivo(), Decimal("7000.00"))
+
+    def test_delivery_propio_sin_tipo_pago_usa_delivery(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_DELIVERY, tipo_pago="")
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(self.orden_creada(resp).tipo_pago, Orden.CANAL_DELIVERY)
+
+    def test_tipo_pago_invalido_devuelve_400(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_DELIVERY, tipo_pago="Bitcoin")
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+    def test_descuento_negativo_devuelve_400(self):
+        resp = self.post_orden(descuento="-100")
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+    def test_descuento_no_numerico_devuelve_400(self):
+        resp = self.post_orden(descuento="abc")
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+
+class PromocionesPorCanalTests(ManualDeliveryBaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.insumo = Insumo.objects.create(
+            restaurante=self.tenant,
+            nombre="Carne Vacuno",
+            stock_actual=Decimal("10.00"),
+            stock_minimo=Decimal("1.00"),
+            unidad_medida="unidad",
+            costo_unitario=Decimal("1000.00"),
+        )
+        RecetaItem.objects.create(
+            restaurante=self.tenant,
+            plato=self.plato,
+            insumo=self.insumo,
+            cantidad=Decimal("1.00"),
+        )
+        self.menu = MenuCombo.objects.create(
+            restaurante=self.tenant, nombre="Menu 1", precio_menus=Decimal("7000.00")
+        )
+        self.menu.platos.add(self.plato)
+
+    def test_menu_2x1_ubereats_descuenta_promocion_y_stock(self):
+        MenuPrecioCanal.all_objects.create(
+            restaurante=self.tenant,
+            menu=self.menu,
+            canal=Orden.CANAL_UBER_EATS,
+            precio=Decimal("8990.00"),
+            tipo_promocion="2X1",
+        )
+
+        resp = self.post_orden(
+            canal_venta=Orden.CANAL_UBER_EATS,
+            items=[{"tipo": "menu", "id": self.menu.id, "cantidad": 2}],
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        item = OrdenItem.all_objects.get(orden=orden)
+        self.assertEqual(item.cantidad, 2)
+        self.assertEqual(item.precio_unitario, Decimal("8990.00"))
+        self.assertEqual(orden.descuento, Decimal("8990.00"))
+        self.assertEqual(orden.monto_total, Decimal("8990.00"))
+        self.assertEqual(orden.calcular_total(), Decimal("8990.00"))
+        self.assertEqual(resp.json()["descuento_promocion"], "8990.00")
+        self.assertEqual(resp.json()["descuento_total"], "8990.00")
+
+        resultado = descontar_stock_orden(orden, restaurante_esperado=self.tenant)
+        self.assertTrue(resultado["success"], resultado)
+        self.insumo.refresh_from_db()
+        self.assertEqual(self.insumo.stock_actual, Decimal("8.00"))
+
+    def test_plato_descuento_pct_canal(self):
+        PlatoPrecioCanal.objects.create(
+            restaurante=self.tenant,
+            plato=self.plato,
+            canal=Orden.CANAL_UBER_EATS,
+            precio=Decimal("10000.00"),
+            tipo_promocion="DESCUENTO_PCT",
+            valor_promocion=Decimal("25.00"),
+        )
+
+        resp = self.post_orden(canal_venta=Orden.CANAL_UBER_EATS, cantidad=None,
+                               items=[{"tipo": "plato", "id": self.plato.id, "cantidad": 2}])
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.descuento, Decimal("5000.00"))
+        self.assertEqual(orden.monto_total, Decimal("15000.00"))
+        self.assertEqual(orden.calcular_total(), Decimal("15000.00"))
+
+    def test_plato_precio_promo_canal(self):
+        PlatoPrecioCanal.objects.create(
+            restaurante=self.tenant,
+            plato=self.plato,
+            canal=Orden.CANAL_PEDIDOS_YA,
+            precio=Decimal("9000.00"),
+            tipo_promocion="PRECIO_PROMO",
+            valor_promocion=Decimal("7000.00"),
+        )
+
+        resp = self.post_orden(canal_venta=Orden.CANAL_PEDIDOS_YA)
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.descuento, Decimal("2000.00"))
+        self.assertEqual(orden.monto_total, Decimal("7000.00"))
+
+    def test_promo_canal_mas_descuento_manual_clampado(self):
+        PlatoPrecioCanal.objects.create(
+            restaurante=self.tenant,
+            plato=self.plato,
+            canal=Orden.CANAL_UBER_EATS,
+            precio=Decimal("10000.00"),
+            tipo_promocion="DESCUENTO_PCT",
+            valor_promocion=Decimal("50.00"),
+        )
+
+        resp = self.post_orden(
+            canal_venta=Orden.CANAL_UBER_EATS, descuento="99000.00"
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.descuento, Decimal("10000.00"))
+        self.assertEqual(orden.monto_total, Decimal("0.00"))
+        self.assertEqual(resp.json()["descuento_manual"], "99000.00")
+        self.assertEqual(resp.json()["descuento_promocion"], "5000.00")
+
+    def test_sin_tier_usa_precio_base_y_descuento_manual_decimal(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_LOCAL, descuento="1234.56")
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.descuento, Decimal("1234.56"))
+        self.assertEqual(orden.monto_total, Decimal("5765.44"))
+
+
+class ModuloDeliveryApagadoTests(ManualDeliveryBaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.tenant.modulo_delivery = False
+        self.tenant.save(update_fields=["modulo_delivery"])
+
+    def test_cajero_no_puede_crear_ubereats(self):
+        resp = self.post_orden(canal_venta=Orden.CANAL_UBER_EATS)
+        self.assertEqual(resp.status_code, 403, resp.content)
+        self.assertEqual(resp.json()["modulo"], "delivery")
+        self.assertFalse(
+            Orden.all_objects.filter(
+                restaurante=self.tenant, canal_venta=Orden.CANAL_UBER_EATS
+            ).exists()
+        )
+
+    def test_pos_get_oculta_canales_de_delivery(self):
+        resp = self.client.get(f"/r/{self.tenant.slug}/pedidos/crear/")
+        self.assertEqual(resp.status_code, 200)
+        canales = {c[0] for c in resp.context["canales_ventas"]}
+        self.assertNotIn(Orden.CANAL_UBER_EATS, canales)
+        self.assertNotIn(Orden.CANAL_PEDIDOS_YA, canales)
+        self.assertNotIn(Orden.CANAL_DELIVERY, canales)
+        self.assertEqual(resp.context["precios_canales_json"], {"plato": {}, "menu": {}})
+
+
+class PosGetCanalesTests(ManualDeliveryBaseTestCase):
+    def test_pos_get_cajero_expone_canales_delivery_y_precios(self):
+        PlatoPrecioCanal.objects.create(
+            restaurante=self.tenant,
+            plato=self.plato,
+            canal=Orden.CANAL_UBER_EATS,
+            precio=Decimal("8990.00"),
+            tipo_promocion="2X1",
+        )
+
+        resp = self.client.get(f"/r/{self.tenant.slug}/pedidos/crear/")
+        self.assertEqual(resp.status_code, 200)
+
+        canales = {c[0] for c in resp.context["canales_ventas"]}
+        self.assertIn(Orden.CANAL_UBER_EATS, canales)
+        self.assertIn(Orden.CANAL_PEDIDOS_YA, canales)
+        self.assertIn(Orden.CANAL_DELIVERY, canales)
+
+        precios = resp.context["precios_canales_json"]
+        self.assertEqual(precios["plato"][str(self.plato.id)]["UberEats"]["precio"], "8990.00")
+        self.assertEqual(
+            precios["plato"][str(self.plato.id)]["UberEats"]["etiqueta_promocion"], "2x1"
+        )
+
+
+class PriceTierAPIsTests(ManualDeliveryBaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client.logout()
+        self.client.login(username="delivery_admin", password="password123")
+        self.menu = MenuCombo.objects.create(
+            restaurante=self.tenant, nombre="Menu Tiers", precio_menus=Decimal("10990.00")
+        )
+
+    def _get(self, path):
+        return self.client.get(f"/r/{self.tenant.slug}/{path}")
+
+    def _post(self, path, payload):
+        return self.client.post(
+            f"/r/{self.tenant.slug}/{path}",
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def test_obtener_tiers_plato_incluye_promociones(self):
+        PlatoPrecioCanal.objects.create(
+            restaurante=self.tenant,
+            plato=self.plato,
+            canal=Orden.CANAL_UBER_EATS,
+            precio=Decimal("8990.00"),
+            tipo_promocion="2X1",
+        )
+
+        resp = self._get(f"plato/{self.plato.id}/price-tiers/")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn("promo_choices", data)
+        tier = next(t for t in data["tiers"] if t["canal"] == Orden.CANAL_UBER_EATS)
+        self.assertEqual(tier["precio"], "8990.00")
+        self.assertEqual(tier["tipo_promocion"], "2X1")
+        self.assertEqual(tier["etiqueta_promocion"], "2x1")
+        self.assertIsNone(tier["valor_promocion"])
+
+    def test_guardar_price_tier_plato_promo_2x1(self):
+        resp = self._post(
+            f"plato/{self.plato.id}/price-tiers/guardar/",
+            {"canal": Orden.CANAL_UBER_EATS, "precio": "8990.50", "tipo_promocion": "2X1"},
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+        tier = PlatoPrecioCanal.objects.get(
+            restaurante=self.tenant, plato=self.plato, canal=Orden.CANAL_UBER_EATS
+        )
+        self.assertIsInstance(tier.precio, Decimal)
+        self.assertEqual(tier.precio, Decimal("8990.50"))
+        self.assertEqual(tier.tipo_promocion, "2X1")
+
+    def test_guardar_price_tier_plato_devuelve_400_promo_invalida(self):
+        resp = self._post(
+            f"plato/{self.plato.id}/price-tiers/guardar/",
+            {
+                "canal": Orden.CANAL_UBER_EATS,
+                "precio": "8990",
+                "tipo_promocion": "DESCUENTO_PCT",
+                "valor_promocion": "150",
+            },
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.assertFalse(
+            PlatoPrecioCanal.objects.filter(
+                restaurante=self.tenant, plato=self.plato, canal=Orden.CANAL_UBER_EATS
+            ).exists()
+        )
+
+    def test_guardar_price_tier_plato_devuelve_400_precio_invalido(self):
+        resp = self._post(
+            f"plato/{self.plato.id}/price-tiers/guardar/",
+            {"canal": Orden.CANAL_UBER_EATS, "precio": "0"},
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+    def test_obtener_tiers_menu_incluye_promociones(self):
+        MenuPrecioCanal.all_objects.create(
+            restaurante=self.tenant,
+            menu=self.menu,
+            canal=Orden.CANAL_PEDIDOS_YA,
+            precio=Decimal("9990.00"),
+            tipo_promocion="DESCUENTO_PCT",
+            valor_promocion=Decimal("10.00"),
+        )
+
+        resp = self._get(f"menu/{self.menu.id}/price-tiers/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        data = resp.json()
+        self.assertEqual(data["menu"]["precio_base"], "10990.00")
+        self.assertIn("promo_choices", data)
+
+        tier = next(t for t in data["tiers"] if t["canal"] == Orden.CANAL_PEDIDOS_YA)
+        self.assertEqual(tier["precio"], "9990.00")
+        self.assertEqual(tier["tipo_promocion"], "DESCUENTO_PCT")
+        self.assertEqual(tier["valor_promocion"], "10.00")
+        self.assertEqual(tier["etiqueta_promocion"], "-10%")
+
+        fallback = next(t for t in data["tiers"] if t["canal"] == Orden.CANAL_LOCAL)
+        self.assertEqual(fallback["precio"], "10990.00")
+        self.assertEqual(fallback["sku_externo"], f"SKU-MENU-{self.menu.id}-LOCAL")
+
+    def test_guardar_price_tier_menu_precio_promo(self):
+        resp = self._post(
+            f"menu/{self.menu.id}/price-tiers/guardar/",
+            {
+                "canal": Orden.CANAL_UBER_EATS,
+                "precio": "12990.00",
+                "tipo_promocion": "PRECIO_PROMO",
+                "valor_promocion": "9990.00",
+            },
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+        tier = MenuPrecioCanal.all_objects.get(
+            restaurante=self.tenant, menu=self.menu, canal=Orden.CANAL_UBER_EATS
+        )
+        self.assertIsInstance(tier.precio, Decimal)
+        self.assertEqual(tier.precio, Decimal("12990.00"))
+        self.assertEqual(tier.valor_promocion, Decimal("9990.00"))
+
+    def test_guardar_price_tier_menu_devuelve_400_promo_invalida(self):
+        resp = self._post(
+            f"menu/{self.menu.id}/price-tiers/guardar/",
+            {
+                "canal": Orden.CANAL_UBER_EATS,
+                "precio": "12990",
+                "tipo_promocion": "PRECIO_PROMO",
+                "valor_promocion": "13990",
+            },
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+    def test_obtener_tiers_plato_cross_tenant_404(self):
+        resp = self._get(f"plato/{self.plato_otro.id}/price-tiers/")
+        self.assertEqual(resp.status_code, 404, resp.content)
+
+    def test_obtener_tiers_menu_cross_tenant_404(self):
+        resp = self._get(f"menu/{self.menu_otro.id}/price-tiers/")
+        self.assertEqual(resp.status_code, 404, resp.content)
+
+    def test_guardar_tier_menu_cross_tenant_404(self):
+        resp = self._post(
+            f"menu/{self.menu_otro.id}/price-tiers/guardar/",
+            {"canal": Orden.CANAL_UBER_EATS, "precio": "9990.00"},
+        )
+        self.assertEqual(resp.status_code, 404, resp.content)
