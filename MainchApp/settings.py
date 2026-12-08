@@ -296,3 +296,23 @@ _printer_default = 'False' if (os.environ.get('VERCEL') or DATABASE_URL) else 'T
 PRINTER_ENABLED = os.environ.get(
     'PRINTER_ENABLED', _printer_default
 ).lower() in ('true', '1')
+
+# ==============================================================================
+# Uber Eats Marketplace API
+# ==============================================================================
+# Credenciales de aplicación (client_credentials grant). Nunca se hardcodean:
+# cada tenant puede sobrescribirlas con sus propias credenciales cifradas
+# (`IntegracionUberEats.credenciales_cifradas`). Estos valores son solo el
+# fallback global para desarrollo o integraciones únicas a nivel plataforma.
+UBER_EATS_CLIENT_ID = os.getenv('UBER_EATS_CLIENT_ID', '')
+UBER_EATS_CLIENT_SECRET = os.getenv('UBER_EATS_CLIENT_SECRET', '')
+UBER_EATS_WEBHOOK_SECRET = os.getenv('UBER_EATS_WEBHOOK_SECRET', '')
+UBER_EATS_SANDBOX = os.getenv('UBER_EATS_SANDBOX', 'True').lower() in ('1', 'true', 'yes')
+# Opcionales: si quedan vacíos el cliente resuelve el host según `UBER_EATS_SANDBOX`.
+UBER_EATS_API_BASE_URL = os.getenv('UBER_EATS_API_BASE_URL', '')
+UBER_EATS_AUTH_BASE_URL = os.getenv('UBER_EATS_AUTH_BASE_URL', '')
+UBER_EATS_ORDER_SCOPE = os.getenv('UBER_EATS_ORDER_SCOPE', 'eats.order')
+UBER_EATS_STORE_SCOPE = os.getenv(
+    'UBER_EATS_STORE_SCOPE', 'eats.store eats.store.status.write'
+)
+UBER_EATS_TIMEOUT_SECONDS = float(os.getenv('UBER_EATS_TIMEOUT_SECONDS', '8'))
