@@ -51,6 +51,12 @@ CLAVES_CREDENCIALES = (
     'webhook_secret',
     'order_scope',
     'store_scope',
+)
+
+# Claves de configuración deliberadamente NO aceptadas por el POS: permitir que un
+# tenant fije el host de Uber abriría un SSRF y filtraría el `client_secret` a un
+# servidor controlado por el atacante. Se rechazan de forma audible (400).
+CLAVES_CONFIG_PROHIBIDAS = (
     'api_base_url',
     'auth_base_url',
 )
@@ -108,6 +114,23 @@ def _serializar_config(integracion: IntegracionUberEats) -> Dict[str, Any]:
     solo banderas booleanas de presencia y datos no sensibles.
     """
     existente = bool(integracion.pk)
+    # Las banderas se derivan del contenido real de las credenciales, no de la
+    # existencia de la fila: una integración recién creada no tiene secretos.
+    credenciales = {}
+    try:
+        credenciales = integracion.get_credenciales() or {}
+    except Exception:  # pragma: no cover - descifrado defensivo
+        logger.warning(
+            'No se pudieron descifrar las credenciales Uber Eats del tenant %s.',
+            getattr(integracion, 'restaurante_id', None),
+            exc_info=True,
+        )
+        credenciales = {}
+
+    has_client_id = bool(str(credenciales.get('client_id') or '').strip())
+    has_client_secret = bool(str(credenciales.get('client_secret') or '').strip())
+    has_webhook_secret = bool(str(credenciales.get('webhook_secret') or '').strip())
+
     return {
         'success': True,
         'uber_store_id': integracion.uber_store_id or '',
@@ -124,9 +147,12 @@ def _serializar_config(integracion: IntegracionUberEats) -> Dict[str, Any]:
             else None
         ),
         'webhook_path': UBER_WEBHOOK_PATH,
-        'has_client_id': existente,
-        'has_client_secret': existente,
-        'tiene_credenciales_propias': bool(getattr(integracion, 'tiene_credenciales_propias', False)),
+        'has_client_id': has_client_id,
+        'has_client_secret': has_client_secret,
+        'has_webhook_secret': has_webhook_secret,
+        'tiene_credenciales_propias': bool(
+            getattr(integracion, 'tiene_credenciales_propias', False)
+        ),
         'existe': existente,
     }
 
@@ -223,6 +249,20 @@ def uber_eats_config_api(request: HttpRequest) -> JsonResponse:
     data = _parse_body(request)
     if data is None:
         return _error('El cuerpo de la petición no es JSON válido.', 'INVALID_JSON', 400)
+
+    # SSRF (P1): las base URLs de Uber no son configurables por el tenant.
+    for clave in CLAVES_CONFIG_PROHIBIDAS:
+        if clave in data:
+            logger.warning(
+                'Intento de fijar %s por payload en el restaurante %s.',
+                clave,
+                restaurante.id,
+            )
+            return _error(
+                f'{clave} no es configurable: los hosts de Uber Eats los define la plataforma.',
+                'UBER_BASE_URL_NOT_ALLOWED',
+                400,
+            )
 
     # `restaurante_id` u otras claves de tenancy del payload se ignoran por completo.
     campos_actualizados = []

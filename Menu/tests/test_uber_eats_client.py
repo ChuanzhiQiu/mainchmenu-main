@@ -797,14 +797,12 @@ class ForIntegracionTests(UberClientTestBase):
         self.assertEqual(client.api_base_url, uber.PROD_API_BASE_URL)
         self.assertEqual(client.auth_base_url, uber.PROD_AUTH_BASE_URL)
 
-    def test_scopes_y_base_url_del_tenant(self):
+    def test_scopes_del_tenant_son_respetados(self):
         self.integracion.set_credenciales({
             'client_id': 'tenant-client-id',
             'client_secret': 'tenant-secret',
             'order_scope': 'eats.store.orders.read',
             'store_scope': 'eats.store',
-            'api_base_url': 'https://api.uber.com',
-            'auth_base_url': 'https://auth.uber.com',
         })
         self.integracion.save()
 
@@ -813,18 +811,109 @@ class ForIntegracionTests(UberClientTestBase):
 
         self.assertEqual(client.order_scope, 'eats.store.orders.read')
         self.assertEqual(client.store_scope, 'eats.store')
-        self.assertEqual(client.api_base_url, 'https://api.uber.com')
-        self.assertEqual(client.auth_base_url, 'https://auth.uber.com')
 
     def test_timeout_por_defecto_desde_settings(self):
         client = UberEatsClient.for_integracion(self.integracion)
         self.assertEqual(client.timeout, 8.0)
+
+    def test_ignora_base_urls_legacy_del_tenant(self):
+        """SSRF (P1): una fila legacy con base URLs del tenant nunca las impone."""
+        self.integracion.set_credenciales({
+            'client_id': 'tenant-client-id',
+            'client_secret': 'tenant-secret',
+            'api_base_url': 'https://169.254.169.254',
+            'auth_base_url': 'https://attacker.example',
+        })
+        self.integracion.save()
+
+        recargada = IntegracionUberEats.all_objects.get(pk=self.integracion.pk)
+        client = UberEatsClient.for_integracion(recargada)
+
+        self.assertEqual(client.api_base_url, uber.SANDBOX_API_BASE_URL)
+        self.assertEqual(client.auth_base_url, uber.SANDBOX_AUTH_BASE_URL)
+
+    def test_settings_pueden_definir_base_urls(self):
+        """Las base URLs solo pueden venir de settings (operador de plataforma)."""
+        with override_settings(
+            UBER_EATS_API_BASE_URL='https://api.uber.com',
+            UBER_EATS_AUTH_BASE_URL='https://auth.uber.com',
+        ):
+            client = UberEatsClient.for_integracion(self.integracion)
+
+        self.assertEqual(client.api_base_url, 'https://api.uber.com')
+        self.assertEqual(client.auth_base_url, 'https://auth.uber.com')
+
+    def test_settings_con_host_no_autorizado_se_rechaza(self):
+        with override_settings(UBER_EATS_API_BASE_URL='https://169.254.169.254'):
+            with self.assertRaises(UberEatsConfigError):
+                UberEatsClient.for_integracion(self.integracion)
 
     def test_init_rechaza_credenciales_vacias(self):
         with self.assertRaises(UberEatsConfigError):
             UberEatsClient(client_id='', client_secret='x')
         with self.assertRaises(UberEatsConfigError):
             UberEatsClient(client_id='x', client_secret='   ')
+
+
+# ==============================================================================
+# 5b. Validación anti-SSRF de base URLs
+# ==============================================================================
+class ValidateBaseUrlTests(UberClientTestBase):
+    """`validate_uber_base_url` acepta solo https + hosts oficiales de Uber."""
+
+    def test_acepta_hosts_oficiales_y_normaliza_la_barra_final(self):
+        self.assertEqual(
+            uber.validate_uber_base_url(
+                'https://test-api.uber.com/', uber.ALLOWED_UBER_API_HOSTS
+            ),
+            'https://test-api.uber.com',
+        )
+        self.assertEqual(
+            uber.validate_uber_base_url(
+                'https://sandbox-auth.uber.com', uber.ALLOWED_UBER_AUTH_HOSTS
+            ),
+            'https://sandbox-auth.uber.com',
+        )
+
+    def test_allowlist_de_hosts_de_auth(self):
+        self.assertIn('auth.uber.com', uber.ALLOWED_UBER_AUTH_HOSTS)
+        self.assertIn('sandbox-auth.uber.com', uber.ALLOWED_UBER_AUTH_HOSTS)
+        self.assertNotIn('api.uber.com', uber.ALLOWED_UBER_AUTH_HOSTS)
+
+    def test_rechaza_http_y_hosts_desconocidos(self):
+        prohibidas = (
+            'http://test-api.uber.com',
+            'https://attacker.example',
+            'https://169.254.169.254',
+            'https://api.uber.com.evil.example',
+            'https://evil.example/api.uber.com',
+            '',
+            None,
+        )
+        for url in prohibidas:
+            with self.assertRaises(UberEatsConfigError, msg=f'{url!r} fue aceptada'):
+                uber.validate_uber_base_url(url, uber.ALLOWED_UBER_API_HOSTS)
+
+    def test_rechaza_credenciales_embebidas(self):
+        with self.assertRaises(UberEatsConfigError):
+            uber.validate_uber_base_url(
+                'https://user:pass@test-api.uber.com', uber.ALLOWED_UBER_API_HOSTS
+            )
+
+    def test_init_del_cliente_rechaza_base_urls_arbitrarias(self):
+        """SSRF (P1): el constructor jamás acepta un host no autorizado."""
+        with self.assertRaises(UberEatsConfigError):
+            self.make_client(auth_base_url='https://attacker.example')
+        with self.assertRaises(UberEatsConfigError):
+            self.make_client(api_base_url='https://169.254.169.254')
+
+    def test_init_acepta_base_urls_oficiales(self):
+        client = self.make_client(
+            api_base_url='https://test-api.uber.com',
+            auth_base_url='https://sandbox-auth.uber.com',
+        )
+        self.assertEqual(client.api_base_url, 'https://test-api.uber.com')
+        self.assertEqual(client.auth_base_url, 'https://sandbox-auth.uber.com')
 
 
 # ==============================================================================

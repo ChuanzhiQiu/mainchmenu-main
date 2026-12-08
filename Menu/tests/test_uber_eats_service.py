@@ -346,6 +346,66 @@ class WebhookFirmaTests(UberEatsServiceTestBase):
         finally:
             set_current_tenant(None)
 
+    def test_event_id_de_otro_tenant_no_se_toca_ni_crea_orden(self):
+        """P2: un `event_id` ya reclamado por otro tenant es intocable."""
+        evento_b = UberEatsWebhookEvent.all_objects.create(
+            restaurante=self.tenant_b,
+            event_id='evt-owned-by-b',
+            event_type='orders.notification',
+            resource_id='UBER-B-OWNED',
+            uber_store_id='store-smash-02',
+            payload={'meta': {'resource_id': 'UBER-B-OWNED'}},
+            estado=UberEatsWebhookEvent.ESTADO_ERROR,
+            error_detalle='fallo previo del tenant B',
+        )
+        snapshot = {
+            'restaurante_id': evento_b.restaurante_id,
+            'event_type': evento_b.event_type,
+            'resource_id': evento_b.resource_id,
+            'uber_store_id': evento_b.uber_store_id,
+            'estado': evento_b.estado,
+            'error_detalle': evento_b.error_detalle,
+            'payload': evento_b.payload,
+            'procesado_en': evento_b.procesado_en,
+        }
+
+        client = FakeUberClient(payload_orden_uber())
+        body = webhook_body(event_id='evt-owned-by-b', store_id='store-mainch-01')
+        resultado = self.pedir_webhook(body, client=client)
+
+        self.assertEqual(resultado['http_status'], 200)
+        self.assertEqual(resultado['action'], 'cross_tenant_event_conflict')
+        self.assertIsNone(resultado['orden_id'])
+        self.assertEqual(resultado['event_id'], 'evt-owned-by-b')
+
+        # El tenant A no creó ninguna orden ni llamó a Uber.
+        self.assertEqual(Orden.all_objects.filter(restaurante=self.tenant_a).count(), 0)
+        self.assertEqual(client.count('get_order'), 0)
+        self.assertEqual(
+            UberEatsWebhookEvent.all_objects.filter(event_id='evt-owned-by-b').count(), 1
+        )
+
+        # El evento del tenant B quedó exactamente igual.
+        recargado = UberEatsWebhookEvent.all_objects.get(pk=evento_b.pk)
+        self.assertEqual(recargado.restaurante_id, snapshot['restaurante_id'])
+        self.assertEqual(recargado.event_type, snapshot['event_type'])
+        self.assertEqual(recargado.resource_id, snapshot['resource_id'])
+        self.assertEqual(recargado.uber_store_id, snapshot['uber_store_id'])
+        self.assertEqual(recargado.estado, UberEatsWebhookEvent.ESTADO_ERROR)
+        self.assertEqual(recargado.error_detalle, snapshot['error_detalle'])
+        self.assertEqual(recargado.payload, snapshot['payload'])
+        self.assertEqual(recargado.procesado_en, snapshot['procesado_en'])
+
+    def test_event_id_propio_del_tenant_sigue_siendo_idempotente(self):
+        """El guard cross-tenant no rompe el replay legítimo del mismo tenant."""
+        client = FakeUberClient(payload_orden_uber())
+        primero = self.pedir_webhook(webhook_body(), client=client)
+        segundo = self.pedir_webhook(webhook_body(), client=client)
+
+        self.assertEqual(primero['action'], 'order_ingested')
+        self.assertEqual(segundo['action'], 'duplicate_event')
+        self.assertEqual(Orden.all_objects.filter(restaurante=self.tenant_a).count(), 1)
+
 
 @override_settings(UBER_EATS_WEBHOOK_SECRET='', UBER_EATS_CLIENT_SECRET='')
 class WebhookSecretoPorTenantTests(UberEatsServiceTestBase):

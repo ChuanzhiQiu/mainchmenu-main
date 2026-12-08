@@ -1146,6 +1146,25 @@ def _procesar_webhook_con_tenant(
         uber_store_id=store_id,
         payload=payload,
     )
+    if evento.restaurante_id != restaurante.id:
+        # Aislamiento de tenancy: un `event_id` ya reclamado por otro restaurante
+        # es intocable. No se sobrescribe su estado, no se crea orden local y no
+        # se llama a Uber; se audita el intento y se responde 200 para no filtrar
+        # la existencia del evento ajeno.
+        logger.warning(
+            'Webhook Uber Eats %s reclamado por el restaurante %s pero recibido '
+            'para el restaurante %s: evento ignorado.',
+            event_id,
+            evento.restaurante_id,
+            restaurante.id,
+        )
+        return _resultado(
+            200,
+            'cross_tenant_event_conflict',
+            event_id=event_id,
+            detail='event_id pertenece a otro restaurante',
+        )
+
     if not creado and evento.estado in ESTADOS_WEBHOOK_TERMINALES:
         return _resultado(
             200,

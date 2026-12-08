@@ -10,7 +10,9 @@ ni `httpx`, y aplica tres garantías de seguridad:
    (sandbox/producción) y del scope. Dos restaurantes nunca comparten token.
 2. **Protección SSRF**: las URLs absolutas recibidas desde fuera (por ejemplo el
    `resource_href` de un webhook) se validan contra una allowlist estricta de
-   hosts y de prefijos de ruta antes de abrir conexión.
+   hosts y de prefijos de ruta antes de abrir conexión. Las *base URLs* del
+   cliente también se validan (`validate_uber_base_url`) y solo pueden provenir
+   de `settings`; nunca de las credenciales de un tenant.
 3. **Precisión monetaria**: los montos `amount_e5` de Uber se convierten siempre
    a `Decimal` cuantizado, nunca a `float`.
 
@@ -43,6 +45,7 @@ PROD_AUTH_BASE_URL = 'https://auth.uber.com'
 SANDBOX_AUTH_BASE_URL = 'https://sandbox-auth.uber.com'
 
 ALLOWED_UBER_API_HOSTS = frozenset({'api.uber.com', 'test-api.uber.com'})
+ALLOWED_UBER_AUTH_HOSTS = frozenset({'auth.uber.com', 'sandbox-auth.uber.com'})
 
 # Rutas de recurso que Uber puede enviar en `resource_href` (webhooks / links).
 ALLOWED_UBER_PATH_PREFIXES = ('/v1/delivery/', '/v1/eats/', '/v2/eats/')
@@ -200,6 +203,58 @@ def _host_from_base_url(base_url: str) -> Optional[str]:
     return parsed.hostname
 
 
+def validate_uber_base_url(url: str, allowed_hosts: Iterable[str]) -> str:
+    """
+    Valida una base URL de Uber antes de usarla para construir peticiones (anti-SSRF).
+
+    Exige `https`, host dentro de `allowed_hosts`, ausencia de credenciales
+    embebidas y devuelve la URL sin la barra final. Lanza `UberEatsConfigError`
+    ante cualquier desviación: la base URL jamás puede ser provista por un tenant
+    (de lo contrario el cliente enviaría el `client_secret` a un host ajeno).
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise UberEatsConfigError('Base URL de Uber Eats vacía o inválida.')
+
+    valor = url.strip()
+    parsed = urlparse(valor)
+
+    if parsed.scheme != 'https':
+        raise UberEatsConfigError(f'Solo se permiten base URLs https: {valor!r}')
+
+    if parsed.username or parsed.password:
+        raise UberEatsConfigError(
+            'Las base URLs con credenciales embebidas no están permitidas.'
+        )
+
+    hostname = (parsed.hostname or '').lower()
+    if not hostname:
+        raise UberEatsConfigError(f'Base URL sin host: {valor!r}')
+
+    permitidos = {(host or '').strip().lower() for host in allowed_hosts or ()}
+    if hostname not in permitidos:
+        raise UberEatsConfigError(f'Host no autorizado para Uber Eats: {hostname!r}')
+
+    if parsed.query or parsed.fragment:
+        raise UberEatsConfigError(
+            'La base URL de Uber Eats no admite query string ni fragmento.'
+        )
+
+    return valor.rstrip('/')
+
+
+def _base_url_from_settings(setting_name: str, allowed_hosts: frozenset) -> Optional[str]:
+    """
+    Lee una base URL desde `settings` (operador de plataforma) y la valida.
+
+    Devuelve `None` cuando el ajuste no existe o está vacío, de modo que el
+    cliente caiga en el host oficial según `sandbox`.
+    """
+    valor = getattr(settings, setting_name, '')
+    if not valor:
+        return None
+    return validate_uber_base_url(valor, allowed_hosts)
+
+
 def validate_uber_resource_href(
     resource_href: str, extra_allowed_hosts: Optional[Iterable[str]] = None
 ) -> str:
@@ -286,12 +341,18 @@ class UberEatsClient:
         self.client_id = str(client_id).strip()
         self.client_secret = str(client_secret).strip()
         self.sandbox = bool(sandbox)
-        self.api_base_url = (
-            api_base_url or (SANDBOX_API_BASE_URL if self.sandbox else PROD_API_BASE_URL)
-        ).rstrip('/')
-        self.auth_base_url = (
-            auth_base_url or (SANDBOX_AUTH_BASE_URL if self.sandbox else PROD_AUTH_BASE_URL)
-        ).rstrip('/')
+
+        # Anti-SSRF: un host no oficial jamás puede recibir el `client_secret`.
+        api_base_url = validate_uber_base_url(
+            api_base_url or (SANDBOX_API_BASE_URL if self.sandbox else PROD_API_BASE_URL),
+            ALLOWED_UBER_API_HOSTS,
+        )
+        auth_base_url = validate_uber_base_url(
+            auth_base_url or (SANDBOX_AUTH_BASE_URL if self.sandbox else PROD_AUTH_BASE_URL),
+            ALLOWED_UBER_AUTH_HOSTS,
+        )
+        self.api_base_url = api_base_url
+        self.auth_base_url = auth_base_url
         self.order_scope = order_scope or DEFAULT_ORDER_SCOPE
         self.store_scope = store_scope or DEFAULT_STORE_SCOPE
         self.timeout = float(timeout) if timeout is not None else DEFAULT_TIMEOUT_SECONDS
@@ -333,12 +394,14 @@ class UberEatsClient:
             client_id=client_id,
             client_secret=client_secret,
             sandbox=sandbox,
-            api_base_url=credenciales.get('api_base_url')
-            or getattr(settings, 'UBER_EATS_API_BASE_URL', '')
-            or None,
-            auth_base_url=credenciales.get('auth_base_url')
-            or getattr(settings, 'UBER_EATS_AUTH_BASE_URL', '')
-            or None,
+            # Las base URLs NUNCA se leen de las credenciales del tenant: solo del
+            # operador de plataforma (`settings`) y validadas contra la allowlist.
+            api_base_url=_base_url_from_settings(
+                'UBER_EATS_API_BASE_URL', ALLOWED_UBER_API_HOSTS
+            ),
+            auth_base_url=_base_url_from_settings(
+                'UBER_EATS_AUTH_BASE_URL', ALLOWED_UBER_AUTH_HOSTS
+            ),
             order_scope=credenciales.get('order_scope')
             or getattr(settings, 'UBER_EATS_ORDER_SCOPE', DEFAULT_ORDER_SCOPE),
             store_scope=credenciales.get('store_scope')

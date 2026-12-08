@@ -461,6 +461,78 @@ class ConfigApiTests(UberEatsApiTestBase):
             resp = self.post_json('/api/uber-eats/config/', {'tiempo_preparacion_minutos': valor})
             self.assertEqual(resp.status_code, 400, f'{valor!r} -> {resp.status_code}')
 
+    def test_post_rechaza_base_urls_controladas_por_el_tenant(self):
+        """SSRF (P1): `api_base_url`/`auth_base_url` nunca se aceptan ni se persisten."""
+        self.integracion_a.set_credenciales({'client_id': 'cid-a', 'client_secret': 'sec-a'})
+        self.integracion_a.save()
+
+        payloads = (
+            {'auth_base_url': 'https://attacker.example'},
+            {'api_base_url': 'https://169.254.169.254'},
+            {
+                'api_base_url': 'https://169.254.169.254',
+                'auth_base_url': 'https://attacker.example',
+            },
+            # Incluso un host legítimo se rechaza: la base URL no es configurable.
+            {'api_base_url': 'https://api.uber.com'},
+        )
+        for payload in payloads:
+            resp = self.post_json('/api/uber-eats/config/', payload)
+            self.assertEqual(resp.status_code, 400, f'{payload!r} -> {resp.content!r}')
+
+            self.integracion_a.refresh_from_db()
+            creds = self.integracion_a.get_credenciales()
+            self.assertNotIn('api_base_url', creds)
+            self.assertNotIn('auth_base_url', creds)
+            # Las credenciales legítimas previas siguen intactas.
+            self.assertEqual(creds['client_id'], 'cid-a')
+            self.assertEqual(creds['client_secret'], 'sec-a')
+
+    def test_get_banderas_reflejan_credenciales_reales_no_la_existencia(self):
+        """P2: `has_client_id`/`has_client_secret` miran las credenciales, no el PK."""
+        resp = self.client.get('/api/uber-eats/config/')
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+
+        self.assertEqual(data['has_client_id'], False)
+        self.assertEqual(data['has_client_secret'], False)
+        self.assertEqual(data['tiene_credenciales_propias'], False)
+        self.assertTrue(data['existe'])
+
+        self.integracion_a.set_credenciales(
+            {'client_id': 'cid-a', 'client_secret': 'SUPER-SECRETO'}
+        )
+        self.integracion_a.save()
+
+        resp = self.client.get('/api/uber-eats/config/')
+        self.assertEqual(resp.status_code, 200)
+        cuerpo = resp.content.decode('utf-8')
+        self.assertNotIn('SUPER-SECRETO', cuerpo)
+        self.assertNotIn('cid-a', cuerpo)
+
+        data = resp.json()
+        self.assertEqual(data['has_client_id'], True)
+        self.assertEqual(data['has_client_secret'], True)
+        self.assertEqual(data['tiene_credenciales_propias'], True)
+
+    def test_get_un_solo_secreto_no_marca_ambas_banderas(self):
+        """P2: cada bandera se deriva de su propio secreto, no del blob Fernet."""
+        self.integracion_a.set_credenciales({'client_id': 'solo-id'})
+        self.integracion_a.save()
+
+        data = self.client.get('/api/uber-eats/config/').json()
+        self.assertEqual(data['has_client_id'], True)
+        self.assertEqual(data['has_client_secret'], False)
+
+    def test_get_credencial_blanco_no_marca_presencia(self):
+        """P2: valores en blanco no cuentan como credencial configurada."""
+        self.integracion_a.set_credenciales({'client_id': '   ', 'client_secret': ''})
+        self.integracion_a.save()
+
+        data = self.client.get('/api/uber-eats/config/').json()
+        self.assertEqual(data['has_client_id'], False)
+        self.assertEqual(data['has_client_secret'], False)
+
 
 # ==============================================================================
 # 4. Estado de tienda
