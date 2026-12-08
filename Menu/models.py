@@ -442,6 +442,27 @@ class Orden(models.Model):
         (CANAL_DELIVERY, 'Delivery Propio'),
     ]
 
+    # Estados del ciclo de vida de una orden proveniente de Uber Eats Marketplace.
+    UBER_STATE_OFFERED = 'OFFERED'
+    UBER_STATE_ACCEPTED = 'ACCEPTED'
+    UBER_STATE_DENIED = 'DENIED'
+    UBER_STATE_READY = 'READY'
+    UBER_STATE_HANDED_OFF = 'HANDED_OFF'
+    UBER_STATE_SUCCEEDED = 'SUCCEEDED'
+    UBER_STATE_CANCELED = 'CANCELED'
+    UBER_STATE_FAILED = 'FAILED'
+
+    UBER_STATE_CHOICES = [
+        (UBER_STATE_OFFERED, 'Ofrecida'),
+        (UBER_STATE_ACCEPTED, 'Aceptada'),
+        (UBER_STATE_DENIED, 'Rechazada'),
+        (UBER_STATE_READY, 'Lista para retiro'),
+        (UBER_STATE_HANDED_OFF, 'Entregada al repartidor'),
+        (UBER_STATE_SUCCEEDED, 'Completada con éxito'),
+        (UBER_STATE_CANCELED, 'Cancelada'),
+        (UBER_STATE_FAILED, 'Fallida'),
+    ]
+
     restaurante = models.ForeignKey(
         Restaurante,
         on_delete=models.CASCADE,
@@ -517,6 +538,25 @@ class Orden(models.Model):
         related_name='ordenes_emitidas',
         verbose_name="Administrador Emisor"
     )
+    uber_order_state = models.CharField(
+        max_length=32,
+        choices=UBER_STATE_CHOICES,
+        blank=True,
+        default='',
+        db_index=True,
+        verbose_name="Estado Uber Eats"
+    )
+    uber_display_id = models.CharField(
+        max_length=32,
+        blank=True,
+        default='',
+        verbose_name="ID Visible Uber Eats"
+    )
+    uber_metadata = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name="Metadata Uber Eats"
+    )
 
     def __str__(self):
         return f"Orden {self.id} - {self.cliente} ({self.canal_venta} - {self.estado})"
@@ -587,6 +627,13 @@ class Orden(models.Model):
             models.Index(fields=['restaurante', 'turno', 'estado'], name='ord_rest_turn_est_idx'),
             models.Index(fields=['restaurante', 'canal_venta', 'fecha'], name='ord_rest_can_fech_idx'),
             models.Index(fields=['restaurante', 'order_id_externo'], name='ord_rest_ext_id_idx'),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['restaurante', 'canal_venta', 'order_id_externo'],
+                condition=models.Q(order_id_externo__isnull=False) & ~models.Q(order_id_externo=''),
+                name='uniq_orden_rest_canal_ext_id'
+            ),
         ]
 
 # Modelo para representar los ítems de una orden
@@ -1516,6 +1563,194 @@ class ConfiguracionRestaurante(models.Model):
         """Obtiene la clave para un proveedor específico (ej. ubereats, pedidosya, rappi)."""
         creds = self.get_credenciales()
         return creds.get(proveedor.lower(), "")
+
+
+class IntegracionUberEats(models.Model):
+    """
+    Configuración de la integración con Uber Eats Marketplace por restaurante (Fase 1 - MVP).
+    Almacena credenciales propias del local cifradas en reposo (Fernet) y el estado
+    operativo de la tienda en la plataforma de Uber.
+    """
+    ESTADO_ONLINE = 'ONLINE'
+    ESTADO_OFFLINE = 'OFFLINE'
+    ESTADO_TIENDA_CHOICES = [
+        (ESTADO_ONLINE, 'En línea'),
+        (ESTADO_OFFLINE, 'Fuera de línea'),
+    ]
+
+    restaurante = models.OneToOneField(
+        'Restaurante',
+        on_delete=models.CASCADE,
+        related_name='integracion_uber_eats',
+        verbose_name="Restaurante"
+    )
+    uber_store_id = models.CharField(
+        max_length=128,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        verbose_name="Store ID Uber Eats"
+    )
+    activa = models.BooleanField(default=False, verbose_name="Integración Activa")
+    sandbox_mode = models.BooleanField(default=True, verbose_name="Modo Sandbox")
+    auto_aceptar_ordenes = models.BooleanField(
+        default=False,
+        verbose_name="Aceptar órdenes automáticamente"
+    )
+    sincronizar_estado_con_turno = models.BooleanField(
+        default=True,
+        verbose_name="Sincronizar estado de tienda con turno de caja"
+    )
+    tiempo_preparacion_minutos = models.PositiveSmallIntegerField(
+        default=20,
+        verbose_name="Tiempo de preparación (minutos)"
+    )
+    estado_tienda_uber = models.CharField(
+        max_length=16,
+        choices=ESTADO_TIENDA_CHOICES,
+        default=ESTADO_OFFLINE,
+        verbose_name="Estado de la tienda en Uber"
+    )
+    pausada_hasta = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Pausada hasta"
+    )
+    credenciales_cifradas = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="Credenciales Cifradas (Fernet Payload)"
+    )
+    ultima_sincronizacion = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Última Sincronización"
+    )
+    ultimo_error = models.TextField(blank=True, default="", verbose_name="Último Error")
+    creado_en = models.DateTimeField(auto_now_add=True, verbose_name="Creado en")
+    actualizado_en = models.DateTimeField(auto_now=True, verbose_name="Actualizado en")
+
+    objects = TenantManager()
+    all_objects = models.Manager()
+
+    class Meta:
+        base_manager_name = 'all_objects'
+        verbose_name = "Integración Uber Eats"
+        verbose_name_plural = "Integraciones Uber Eats"
+
+    def __str__(self):
+        return f"Uber Eats - {self.restaurante.nombre}"
+
+    @staticmethod
+    def _normalizar_store_id(valor):
+        """Convierte cadenas vacías o solo espacios en None para no colisionar en el unique."""
+        if valor is None:
+            return None
+        normalizado = str(valor).strip()
+        return normalizado or None
+
+    def clean(self):
+        super().clean()
+        self.uber_store_id = self._normalizar_store_id(self.uber_store_id)
+
+    def save(self, *args, **kwargs):
+        self.uber_store_id = self._normalizar_store_id(self.uber_store_id)
+        super().save(*args, **kwargs)
+
+    def set_credenciales(self, data: dict) -> None:
+        """Cifra y almacena el diccionario de credenciales en el campo credenciales_cifradas."""
+        from Menu.encryption import encrypt_data
+        if not data:
+            self.credenciales_cifradas = ""
+        else:
+            self.credenciales_cifradas = encrypt_data(data)
+
+    def get_credenciales(self) -> dict:
+        """Descifra y retorna el diccionario de credenciales sensibles en memoria."""
+        from Menu.encryption import decrypt_data
+        if not self.credenciales_cifradas:
+            return {}
+        try:
+            data = decrypt_data(self.credenciales_cifradas, return_json=True)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    @property
+    def tiene_credenciales_propias(self) -> bool:
+        """True si el restaurante configuró credenciales propias de Uber Eats."""
+        return bool(self.credenciales_cifradas)
+
+
+class UberEatsWebhookEvent(models.Model):
+    """
+    Registro idempotente de cada webhook recibido desde Uber Eats Marketplace.
+    Permite auditar, deduplicar (replay protection por event_id) y reprocesar eventos.
+    """
+    ESTADO_RECIBIDO = 'RECIBIDO'
+    ESTADO_PROCESADO = 'PROCESADO'
+    ESTADO_IGNORADO = 'IGNORADO'
+    ESTADO_ERROR = 'ERROR'
+    ESTADO_CHOICES = [
+        (ESTADO_RECIBIDO, 'Recibido'),
+        (ESTADO_PROCESADO, 'Procesado'),
+        (ESTADO_IGNORADO, 'Ignorado'),
+        (ESTADO_ERROR, 'Error'),
+    ]
+
+    restaurante = models.ForeignKey(
+        'Restaurante',
+        on_delete=models.CASCADE,
+        related_name='uber_webhook_events',
+        verbose_name="Restaurante"
+    )
+    event_id = models.CharField(
+        max_length=128,
+        unique=True,
+        db_index=True,
+        verbose_name="ID del Evento"
+    )
+    event_type = models.CharField(max_length=64, db_index=True, verbose_name="Tipo de Evento")
+    resource_id = models.CharField(
+        max_length=128,
+        blank=True,
+        default='',
+        db_index=True,
+        verbose_name="ID del Recurso"
+    )
+    uber_store_id = models.CharField(
+        max_length=128,
+        blank=True,
+        default='',
+        verbose_name="Store ID Uber Eats"
+    )
+    payload = models.JSONField(default=dict, blank=True, verbose_name="Payload")
+    estado = models.CharField(
+        max_length=16,
+        choices=ESTADO_CHOICES,
+        default=ESTADO_RECIBIDO,
+        verbose_name="Estado de procesamiento"
+    )
+    error_detalle = models.TextField(blank=True, default='', verbose_name="Detalle del Error")
+    recibido_en = models.DateTimeField(auto_now_add=True, verbose_name="Recibido en")
+    procesado_en = models.DateTimeField(null=True, blank=True, verbose_name="Procesado en")
+
+    objects = TenantManager()
+    all_objects = models.Manager()
+
+    class Meta:
+        base_manager_name = 'all_objects'
+        verbose_name = "Evento Webhook Uber Eats"
+        verbose_name_plural = "Eventos Webhook Uber Eats"
+        ordering = ['-recibido_en']
+        indexes = [
+            models.Index(fields=['restaurante', 'recibido_en'], name='uevt_rest_recib_idx'),
+            models.Index(fields=['restaurante', 'resource_id'], name='uevt_rest_res_id_idx'),
+        ]
+
+    def __str__(self):
+        return f"Webhook {self.event_type} ({self.event_id}) - {self.estado}"
 
 
 # ==============================================================================
