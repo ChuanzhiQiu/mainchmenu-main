@@ -16,6 +16,7 @@ Cubre:
 """
 
 import json
+import re
 from decimal import Decimal
 
 from django.contrib.auth.models import User
@@ -23,6 +24,7 @@ from django.test import TestCase
 
 from Menu.models import (
     Cajero,
+    Categoria,
     Insumo,
     Menu as MenuCombo,
     MenuPrecioCanal,
@@ -506,3 +508,161 @@ class PriceTierAPIsTests(ManualDeliveryBaseTestCase):
             {"canal": Orden.CANAL_UBER_EATS, "precio": "9990.00"},
         )
         self.assertEqual(resp.status_code, 404, resp.content)
+
+
+class PosTemplatePreciosCanalTests(ManualDeliveryBaseTestCase):
+    """Fase 3 (UI): el POS expone los price tiers por canal y el bloqueo de caja."""
+
+    def setUp(self):
+        super().setUp()
+        self.categoria = Categoria.objects.create(
+            restaurante=self.tenant, nombre="Churrascos", orden=0
+        )
+        self.plato.categoria = self.categoria
+        self.plato.save(update_fields=["categoria"])
+
+        PlatoPrecioCanal.objects.create(
+            restaurante=self.tenant,
+            plato=self.plato,
+            canal=Orden.CANAL_UBER_EATS,
+            precio=Decimal("8990.00"),
+            tipo_promocion="2X1",
+        )
+        self.menu = MenuCombo.objects.create(
+            restaurante=self.tenant, nombre="Combo Promo", precio_menus=Decimal("9990.00")
+        )
+        MenuPrecioCanal.all_objects.create(
+            restaurante=self.tenant,
+            menu=self.menu,
+            canal=Orden.CANAL_PEDIDOS_YA,
+            precio=Decimal("10990.00"),
+            tipo_promocion="DESCUENTO_PCT",
+            valor_promocion=Decimal("20.00"),
+        )
+
+    def _get_pos(self):
+        resp = self.client.get(f"/r/{self.tenant.slug}/pedidos/crear/")
+        self.assertEqual(resp.status_code, 200)
+        return resp
+
+    def test_pos_embebe_json_de_precios_por_canal(self):
+        resp = self._get_pos()
+        self.assertContains(resp, 'id="precios-canales-data"')
+
+        html = resp.content.decode("utf-8")
+        match = re.search(
+            r'<script id="precios-canales-data" type="application/json">(.*?)</script>',
+            html,
+            re.S,
+        )
+        self.assertIsNotNone(match, "Falta el json_script de precios por canal")
+
+        data = json.loads(match.group(1))
+        self.assertIn("plato", data)
+        self.assertIn("menu", data)
+
+        tier_plato = data["plato"][str(self.plato.id)]["UberEats"]
+        self.assertEqual(tier_plato["precio"], "8990.00")
+        self.assertEqual(tier_plato["tipo_promocion"], "2X1")
+        self.assertEqual(tier_plato["etiqueta_promocion"], "2x1")
+
+        tier_menu = data["menu"][str(self.menu.id)]["PedidosYa"]
+        self.assertEqual(tier_menu["precio"], "10990.00")
+        self.assertEqual(tier_menu["tipo_promocion"], "DESCUENTO_PCT")
+        self.assertEqual(tier_menu["etiqueta_promocion"], "-20%")
+
+    def test_pos_expone_controles_de_canal_promo_y_bloqueo_de_caja(self):
+        resp = self._get_pos()
+        self.assertContains(resp, 'id="hint-pago-plataforma"')
+        self.assertContains(resp, 'id="row-promo-canal"')
+        self.assertContains(resp, 'id="resumen-promo-canal"')
+
+        for canal in (Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA, Orden.CANAL_DELIVERY):
+            self.assertContains(resp, f'<option value="{canal}">')
+
+        self.assertContains(resp, 'class="js-card-precio')
+        self.assertContains(resp, 'class="js-card-promo-badge"')
+        self.assertContains(resp, 'class="js-card-unavail-badge"')
+        self.assertContains(resp, 'data-precio-base="7000.00"')
+
+    def test_pos_sin_modulo_delivery_no_expone_plataformas(self):
+        self.tenant.modulo_delivery = False
+        self.tenant.save(update_fields=["modulo_delivery"])
+
+        resp = self._get_pos()
+        self.assertNotContains(resp, f'<option value="{Orden.CANAL_UBER_EATS}">')
+        self.assertNotContains(resp, f'<option value="{Orden.CANAL_PEDIDOS_YA}">')
+
+
+class CrudTemplatePriceTiersTests(ManualDeliveryBaseTestCase):
+    """Fase 3 (UI): modal unificado de precios/promos para platos y menús."""
+
+    def setUp(self):
+        super().setUp()
+        self.menu = MenuCombo.objects.create(
+            restaurante=self.tenant, nombre="Menu CRUD", precio_menus=Decimal("10990.00")
+        )
+        self.client.logout()
+        self.client.login(username="delivery_admin", password="password123")
+
+    def _get_crud(self):
+        resp = self.client.get(f"/r/{self.tenant.slug}/crud/")
+        self.assertEqual(resp.status_code, 200)
+        return resp
+
+    def test_crud_muestra_triggers_de_precios_para_plato_y_menu(self):
+        resp = self._get_crud()
+        self.assertContains(resp, 'data-entity="plato"')
+        self.assertContains(resp, 'data-entity="menu"')
+        self.assertContains(resp, "Precios Delivery")
+        self.assertContains(resp, 'id="modal-price-tiers"')
+
+    def test_crud_modal_incluye_controles_de_promocion(self):
+        resp = self._get_crud()
+        html = resp.content.decode("utf-8")
+
+        # Los controles por canal (select de promoción y valor) se construyen por JS.
+        self.assertIn("tier-promo-", html)
+        self.assertIn("tier-valor-promo-", html)
+        for promo in ("NINGUNA", "2X1", "DESCUENTO_PCT", "PRECIO_PROMO"):
+            self.assertIn(promo, html)
+        self.assertIn("Precios y Promos Delivery", html)
+
+    def test_crud_sin_modulo_delivery_oculta_precios_por_canal(self):
+        self.tenant.modulo_delivery = False
+        self.tenant.save(update_fields=["modulo_delivery"])
+
+        resp = self._get_crud()
+        self.assertNotContains(resp, 'data-entity="menu"')
+        self.assertNotContains(resp, 'data-entity="plato"')
+        self.assertNotContains(resp, 'id="modal-price-tiers"')
+
+
+class PlantillasSinEfectosCostososTests(TestCase):
+    """Higiene visual: cero backdrop-blur y cero animate-pulse en las plantillas de Fase 3."""
+
+    def test_plantillas_pos_y_crud_sin_backdrop_blur_ni_animate_pulse(self):
+        from pathlib import Path
+
+        base = Path(__file__).resolve().parents[1] / "templates" / "Menu"
+        for nombre in ("pedidos_crear.html", "crud.html"):
+            texto = (base / nombre).read_text(encoding="utf-8")
+            with self.subTest(plantilla=nombre):
+                self.assertNotIn("backdrop-blur", texto)
+                self.assertNotIn("animate-pulse", texto)
+
+
+class PromoJavaScriptContratoTests(TestCase):
+    """El JS del POS replica el cálculo Decimal del backend (contrato de promociones)."""
+
+    def test_pedidos_crear_incluye_calculo_de_promociones_equivalente(self):
+        from pathlib import Path
+
+        base = Path(__file__).resolve().parents[1] / "templates" / "Menu"
+        texto = (base / "pedidos_crear.html").read_text(encoding="utf-8")
+        self.assertIn("function calcularDescuentoPromoItem", texto)
+        self.assertIn("function obtenerPrecioYPromo", texto)
+        self.assertIn("function obtenerTierItem", texto)
+        self.assertIn("function aplicarCanalSeleccionado", texto)
+        # Sin sintaxis moderna incompatible con Opera antiguo en el código nuevo.
+        self.assertNotIn("PRECIOS_CANALES?.", texto)

@@ -95,6 +95,7 @@
                              data-id="{{ plato.id }}"
                              data-nombre="{{ plato.nombre }}"
                              data-precio="{{ plato.valor }}"
+                             data-precio-base="{{ plato.valor }}"
                              data-category-id="{{ plato.categoria_id|default:'sin-categoria' }}"
                              data-numero="{{ plato.numero_carta|default:'' }}">
                             <div class="flex items-start justify-between gap-1.5">
@@ -102,8 +103,10 @@
                                     {% if plato.numero_carta %}<span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] leading-none align-middle">#{{ plato.numero_carta }}</span>{% endif %}{{ plato.nombre }}
                                 </div>
                                 <div class="shrink-0 flex flex-col items-end gap-0.5">
-                                    <span class="font-mono font-bold text-amber-700 text-xs">${{ plato.valor|intdot }}</span>
+                                    <span class="js-card-precio font-mono font-bold text-amber-700 text-xs">${{ plato.valor|intdot }}</span>
                                     <span class="card-qty-badge hidden px-1.5 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] leading-none"></span>
+                                    <span class="js-card-promo-badge" style="display:none; padding:1px 5px; border-radius:9999px; font-size:9px; font-weight:700; line-height:1.3; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; white-space:nowrap;"></span>
+                                    <span class="js-card-unavail-badge" style="display:none; padding:1px 5px; border-radius:9999px; font-size:9px; font-weight:700; line-height:1.3; background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; white-space:nowrap;">No disp.</span>
                                 </div>
                             </div>
                             {% if plato.descripcion %}
@@ -136,6 +139,7 @@
                                  data-id="{{ menu.id }}"
                                  data-nombre="{{ menu.nombre }}"
                                  data-precio="{{ menu.precio_menus }}"
+                                 data-precio-base="{{ menu.precio_menus }}"
                                  data-category-id="combos"
                                  data-numero="">
                                 <div class="flex items-start justify-between gap-1.5">
@@ -143,8 +147,10 @@
                                         <span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-bold text-[10px] uppercase leading-none align-middle">Combo</span>{{ menu.nombre }}
                                     </div>
                                     <div class="shrink-0 flex flex-col items-end gap-0.5">
-                                        <span class="font-mono font-bold text-indigo-700 text-xs">${{ menu.precio_menus|intdot }}</span>
+                                        <span class="js-card-precio font-mono font-bold text-indigo-700 text-xs">${{ menu.precio_menus|intdot }}</span>
                                         <span class="card-qty-badge hidden px-1.5 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[10px] leading-none"></span>
+                                        <span class="js-card-promo-badge" style="display:none; padding:1px 5px; border-radius:9999px; font-size:9px; font-weight:700; line-height:1.3; background:#e0e7ff; color:#3730a3; border:1px solid #a5b4fc; white-space:nowrap;"></span>
+                                        <span class="js-card-unavail-badge" style="display:none; padding:1px 5px; border-radius:9999px; font-size:9px; font-weight:700; line-height:1.3; background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; white-space:nowrap;">No disp.</span>
                                     </div>
                                 </div>
                                 <details class="dish-desc mt-1.5 pt-1 border-t border-slate-100">
@@ -237,6 +243,7 @@
                                     <option value="{{ tipo }}">{{ desc }}</option>
                                 {% endfor %}
                             </select>
+                            <p id="hint-pago-plataforma" style="display:none; margin-top:4px; padding:3px 6px; border-radius:6px; background:#e0f2fe; border:1px solid #7dd3fc; color:#075985; font-size:10px; font-weight:700; line-height:1.25;">Pago gestionado por plataforma (no suma a efectivo en caja)</p>
                         </div>
                     </div>
 
@@ -261,6 +268,12 @@
                         </div>
                     </div>
                     {% endif %}
+
+                    <!-- Descuento automático por promociones del canal (solo lectura) -->
+                    <div id="row-promo-canal" class="flex justify-between items-center text-[11px] text-emerald-700 font-semibold" style="display:none;">
+                        <span>Promo canal</span>
+                        <span class="font-mono" id="resumen-promo-canal">-$0</span>
+                    </div>
 
                     <!-- Descuento Monetario en Pesos CLP -->
                     <div>
@@ -460,6 +473,9 @@
     </div>
 </div>
 
+<!-- Precios y promociones por canal (price tiers) resueltos en backend -->
+{{ precios_canales_json|json_script:"precios-canales-data" }}
+
 <!-- Motor de Cálculo Dinámico y Envío Asíncrono POS (F13, F14, F15) -->
 <script>
     // URL base de la API DRF multi-tenant (canonical /r/<slug>/api/)
@@ -468,6 +484,23 @@
     const TURNO_ABIERTO_INICIAL = {{ turno_abierto|yesno:"true,false" }};
     const MODULO_SALONES_MESAS = {{ modulos.salones_mesas|yesno:"true,false" }};
     const MODULO_CAJEROS = {{ modulos.cajeros|yesno:"true,false" }};
+
+    // Mapa de price tiers por canal: { plato: {id: {canal: tier}}, menu: {...} }
+    const PRECIOS_CANALES = (function () {
+        try {
+            const nodo = document.getElementById("precios-canales-data");
+            if (!nodo) return { plato: {}, menu: {} };
+            const data = JSON.parse(nodo.textContent || "{}");
+            if (!data || typeof data !== "object") return { plato: {}, menu: {} };
+            return {
+                plato: data.plato && typeof data.plato === "object" ? data.plato : {},
+                menu: data.menu && typeof data.menu === "object" ? data.menu : {},
+            };
+        } catch (e) {
+            console.warn("No se pudieron leer los precios por canal:", e);
+            return { plato: {}, menu: {} };
+        }
+    })();
 
     function formatMiles(n) {
         const neg = Number(n) < 0;
@@ -730,12 +763,25 @@
             const id = card.dataset.id;
             const nombre = card.dataset.nombre;
             const valor = parseFloat(card.dataset.precio) || 0;
+            const valorBase = parseFloat(card.dataset.precioBase) || valor;
             const key = `${tipo}_${id}`;
 
             if (cart[key]) {
                 cart[key].cantidad += 1;
             } else {
-                cart[key] = { tipo, id, nombre, valor, cantidad: 1 };
+                const canal = canalVentaSelect ? (canalVentaSelect.value || "Local") : "Local";
+                const info = obtenerPrecioYPromo(tipo, id, valorBase, canal);
+                cart[key] = {
+                    tipo: tipo,
+                    id: id,
+                    nombre: nombre,
+                    valor: info.precio,
+                    precio_base: valorBase,
+                    tipo_promocion: info.tipo_promocion,
+                    valor_promocion: info.valor_promocion,
+                    etiqueta_promocion: info.etiqueta_promocion,
+                    cantidad: 1,
+                };
             }
 
             renderCart();
@@ -778,6 +824,175 @@
             calcularTotales();
         });
 
+        // =============================================================
+        // 6-bis. PRECIOS Y PROMOCIONES DINÁMICAS POR CANAL DE VENTA
+        // Réplica 1:1 de Menu/services/pricing_service.py
+        // =============================================================
+        const hintPagoPlataforma = document.getElementById("hint-pago-plataforma");
+        const rowPromoCanal = document.getElementById("row-promo-canal");
+        const resumenPromoCanal = document.getElementById("resumen-promo-canal");
+
+        let pagoAutoBloqueado = false;
+        let servicioAutoDelivery = false;
+
+        function obtenerTierItem(tipo, id, canal) {
+            const grupo = PRECIOS_CANALES[tipo];
+            if (!grupo) return null;
+            const porCanal = grupo[String(id)];
+            if (!porCanal) return null;
+            const tier = porCanal[canal];
+            return tier && typeof tier === "object" ? tier : null;
+        }
+
+        // Devuelve { precio, disponible, tipo_promocion, valor_promocion, etiqueta_promocion }
+        function obtenerPrecioYPromo(tipo, id, precioBase, canal) {
+            const base = Number(precioBase) || 0;
+            const tier = obtenerTierItem(tipo, id, canal);
+            const precioTier = tier ? Number(tier.precio) : NaN;
+
+            if (tier && tier.disponible && !isNaN(precioTier) && precioTier > 0) {
+                return {
+                    precio: precioTier,
+                    disponible: true,
+                    tipo_promocion: tier.tipo_promocion || "NINGUNA",
+                    valor_promocion: (tier.valor_promocion === null || tier.valor_promocion === undefined)
+                        ? null
+                        : tier.valor_promocion,
+                    etiqueta_promocion: tier.etiqueta_promocion || "",
+                };
+            }
+
+            return {
+                precio: base,
+                disponible: tier ? !!tier.disponible : true,
+                tipo_promocion: "NINGUNA",
+                valor_promocion: null,
+                etiqueta_promocion: "",
+            };
+        }
+
+        function calcularDescuentoPromoItem(precioUnitario, cantidad, tipoPromo, valorPromo) {
+            const precio = Number(precioUnitario) || 0;
+            const cant = parseInt(cantidad, 10) || 0;
+            if (cant <= 0 || precio <= 0) return 0;
+
+            if (tipoPromo === "2X1") {
+                return Math.round(precio * Math.floor(cant / 2) * 100) / 100;
+            }
+            if (tipoPromo === "DESCUENTO_PCT") {
+                const pct = Math.min(100, Math.max(0, Number(valorPromo) || 0));
+                return Math.round(precio * cant * pct) / 100;
+            }
+            if (tipoPromo === "PRECIO_PROMO") {
+                const valor = Number(valorPromo);
+                if (valorPromo !== null && valorPromo !== "" && !isNaN(valor) && valor >= 0 && valor < precio) {
+                    return Math.round((precio - valor) * cant * 100) / 100;
+                }
+                return 0;
+            }
+            return 0;
+        }
+
+        function etiquetaPromoVisible(tipoPromo, valorPromo, etiquetaBackend) {
+            if (etiquetaBackend) return etiquetaBackend;
+            if (tipoPromo === "2X1") return "2x1";
+            if (tipoPromo === "DESCUENTO_PCT") return "-" + (Number(valorPromo) || 0) + "%";
+            if (tipoPromo === "PRECIO_PROMO") return "Promo $" + formatMiles(Number(valorPromo) || 0);
+            return "";
+        }
+
+        // 1) Refresca precios y badges de todas las tarjetas del catálogo.
+        function refrescarTarjetasCanal(canal) {
+            document.querySelectorAll(".item-card").forEach(card => {
+                const tipo = card.dataset.type;
+                if (tipo !== "plato" && tipo !== "menu") return;
+                const base = card.dataset.precioBase || card.dataset.precio || "0";
+                const info = obtenerPrecioYPromo(tipo, card.dataset.id, base, canal);
+
+                card.dataset.precio = String(info.precio);
+
+                const precioEl = card.querySelector(".js-card-precio");
+                if (precioEl) precioEl.textContent = "$" + formatMiles(info.precio);
+
+                const promoBadge = card.querySelector(".js-card-promo-badge");
+                if (promoBadge) {
+                    const etiqueta = info.tipo_promocion !== "NINGUNA"
+                        ? etiquetaPromoVisible(info.tipo_promocion, info.valor_promocion, info.etiqueta_promocion)
+                        : "";
+                    if (etiqueta) {
+                        promoBadge.textContent = etiqueta;
+                        promoBadge.style.display = "inline-block";
+                    } else {
+                        promoBadge.textContent = "";
+                        promoBadge.style.display = "none";
+                    }
+                }
+
+                const noDispBadge = card.querySelector(".js-card-unavail-badge");
+                const sinDisponibilidad = info.disponible === false;
+                if (noDispBadge) noDispBadge.style.display = sinDisponibilidad ? "inline-block" : "none";
+                card.style.opacity = sinDisponibilidad ? "0.55" : "";
+            });
+        }
+
+        // 2) Refresca precios/promos de los ítems ya cargados en el carrito.
+        function refrescarCarritoCanal(canal) {
+            Object.keys(cart).forEach(key => {
+                const item = cart[key];
+                const base = item.precio_base !== undefined ? item.precio_base : item.valor;
+                const info = obtenerPrecioYPromo(item.tipo, item.id, base, canal);
+                item.precio_base = Number(base) || 0;
+                item.valor = info.precio;
+                item.tipo_promocion = info.tipo_promocion;
+                item.valor_promocion = info.valor_promocion;
+                item.etiqueta_promocion = info.etiqueta_promocion;
+            });
+            renderCart();
+            calcularTotales();
+        }
+
+        // 3) Bloqueo del cajón de efectivo para plataformas de delivery.
+        function sincronizarPagoYServicio(canal) {
+            if (!tipoPagoSelect) return;
+            const esPlataforma = canal === "UberEats" || canal === "PedidosYa";
+
+            if (esPlataforma) {
+                tipoPagoSelect.value = "Delivery";
+                tipoPagoSelect.disabled = true;
+                pagoAutoBloqueado = true;
+                if (hintPagoPlataforma) hintPagoPlataforma.style.display = "block";
+                if (selectMesa && selectMesa.value) {
+                    selectMesa.value = "";
+                    renderMesas();
+                }
+            } else {
+                tipoPagoSelect.disabled = false;
+                if (hintPagoPlataforma) hintPagoPlataforma.style.display = "none";
+                if (canal === "Delivery") {
+                    if (pagoAutoBloqueado || !tipoPagoSelect.value) {
+                        tipoPagoSelect.value = "Delivery";
+                    }
+                    servicioAutoDelivery = true;
+                } else {
+                    if (pagoAutoBloqueado) tipoPagoSelect.value = "Efectivo";
+                    servicioAutoDelivery = false;
+                }
+                pagoAutoBloqueado = false;
+            }
+        }
+
+        function aplicarCanalSeleccionado() {
+            const canal = canalVentaSelect ? (canalVentaSelect.value || "Local") : "Local";
+            refrescarTarjetasCanal(canal);
+            refrescarCarritoCanal(canal);
+            sincronizarPagoYServicio(canal);
+        }
+
+        if (canalVentaSelect) {
+            canalVentaSelect.addEventListener("change", aplicarCanalSeleccionado);
+            aplicarCanalSeleccionado();
+        }
+
         // 7. Sincronizar badges y resaltado de tarjetas con el carrito real
         function syncCardBadges() {
             document.querySelectorAll(".item-card").forEach(card => {
@@ -817,6 +1032,10 @@
                 const li = document.createElement("li");
                 li.className = "flex items-center justify-between gap-1.5 py-1.5 border-b border-slate-50";
 
+                const descuentoPromo = calcularDescuentoPromoItem(
+                    item.valor, item.cantidad, item.tipo_promocion, item.valor_promocion
+                );
+
                 const leftDiv = document.createElement("div");
                 leftDiv.className = "min-w-0 flex-1";
 
@@ -833,12 +1052,23 @@
                 leftDiv.appendChild(tag);
                 leftDiv.appendChild(nameSpan);
 
+                if (descuentoPromo > 0) {
+                    const promoPill = document.createElement("span");
+                    promoPill.className = "inline-block mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold";
+                    promoPill.style.cssText = "background:#d1fae5; color:#065f46; border:1px solid #6ee7b7;";
+                    const etiqueta = etiquetaPromoVisible(
+                        item.tipo_promocion, item.valor_promocion, item.etiqueta_promocion
+                    );
+                    promoPill.textContent = `${etiqueta} · -$${formatMiles(descuentoPromo)}`;
+                    leftDiv.appendChild(promoPill);
+                }
+
                 const controlsDiv = document.createElement("div");
                 controlsDiv.className = "flex items-center gap-1 shrink-0";
 
                 const priceSpan = document.createElement("span");
                 priceSpan.className = "font-mono font-semibold text-slate-700 text-[11px] mr-0.5 whitespace-nowrap";
-                priceSpan.textContent = `$${formatMiles(item.valor * item.cantidad)}`;
+                priceSpan.textContent = `$${formatMiles(item.valor * item.cantidad - descuentoPromo)}`;
 
                 const btnDec = document.createElement("button");
                 btnDec.type = "button";
@@ -878,17 +1108,38 @@
 
         // 9. Cálculo dinámico en tiempo real (F14)
         function calcularTotales() {
-            let subtotal = 0;
+            let subtotalBruto = 0;
+            let descuentoPromos = 0;
+
             Object.values(cart).forEach(it => {
-                subtotal += (it.valor * it.cantidad);
+                const bruto = it.valor * it.cantidad;
+                subtotalBruto += bruto;
+                const promo = calcularDescuentoPromoItem(
+                    it.valor, it.cantidad, it.tipo_promocion, it.valor_promocion
+                );
+                descuentoPromos += Math.min(bruto, promo);
             });
 
-            const descuento = Math.max(0, parseFloat(descuentoInput.value) || 0);
-            const total = Math.max(0, subtotal - descuento);
+            subtotalBruto = Math.round(subtotalBruto * 100) / 100;
+            descuentoPromos = Math.round(descuentoPromos * 100) / 100;
 
-            subtotalSpan.textContent = `$${formatMiles(subtotal)}`;
-            descuentoSpan.textContent = `-$${formatMiles(descuento)}`;
+            const descuentoManual = Math.max(0, parseFloat(descuentoInput.value) || 0);
+            const descuentoTotal = Math.min(subtotalBruto, descuentoPromos + descuentoManual);
+            const total = Math.max(0, subtotalBruto - descuentoTotal);
+
+            subtotalSpan.textContent = `$${formatMiles(subtotalBruto)}`;
+            descuentoSpan.textContent = `-$${formatMiles(descuentoManual)}`;
             totalSpan.textContent = `$${formatMiles(total)}`;
+
+            if (rowPromoCanal && resumenPromoCanal) {
+                if (descuentoPromos > 0) {
+                    resumenPromoCanal.textContent = `-$${formatMiles(descuentoPromos)}`;
+                    rowPromoCanal.style.display = "flex";
+                } else {
+                    resumenPromoCanal.textContent = "-$0";
+                    rowPromoCanal.style.display = "none";
+                }
+            }
 
             // Mantener hidden inputs para fallback
             const platosDict = {};
@@ -904,7 +1155,7 @@
             if (inputMenus) inputMenus.value = JSON.stringify(menusDict);
             if (inputTotal) inputTotal.value = total;
 
-            return { subtotal, descuento, total };
+            return { subtotal: subtotalBruto, descuento: descuentoManual, descuentoPromos: descuentoPromos, total };
         }
 
         // 10. Envío Asíncrono de la Orden vía fetch() (F15)
@@ -945,14 +1196,26 @@
             }));
 
             const mesaId = (MODULO_SALONES_MESAS && selectMesa) ? (selectMesa.value || "") : "";
+            const canalActual = canalVentaSelect ? (canalVentaSelect.value || "Local") : "Local";
+            // Con pago bloqueado (plataformas) siempre viaja 'Delivery' al backend.
+            let tipoPagoPayload = tipoPagoSelect.value || "Efectivo";
+            if (tipoPagoSelect.disabled) tipoPagoPayload = "Delivery";
+
+            let tipoServicioPayload = mesaId ? "salon" : "mostrador";
+            if (!mesaId && (servicioAutoDelivery || canalActual === "Delivery" ||
+                canalActual === "UberEats" || canalActual === "PedidosYa")) {
+                tipoServicioPayload = "delivery";
+            }
+
             const payload = {
                 cliente: cliente,
-                canal_venta: canalVentaSelect.value || "Local",
-                tipo_pago: tipoPagoSelect.value || "Efectivo",
+                canal_venta: canalActual,
+                tipo_pago: tipoPagoPayload,
+                // Solo el descuento manual: el backend calcula las promociones.
                 descuento: Math.max(0, parseFloat(descuentoInput.value) || 0),
                 items: items,
                 mesa_id: mesaId || null,
-                tipo_servicio: mesaId ? "salon" : "mostrador",
+                tipo_servicio: tipoServicioPayload,
             };
 
             confirmarBtn.disabled = true;

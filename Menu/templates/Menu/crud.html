@@ -267,7 +267,7 @@
                             {% if modulos.delivery %}
                             <button type="button" 
                                     class="btn-ver-price-tiers inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 transition"
-                                    data-id="{{ plato.id }}" data-nombre="{{ plato.nombre }}">
+                                    data-entity="plato" data-id="{{ plato.id }}" data-nombre="{{ plato.nombre }}">
                                 <i data-lucide="tag" class="w-3.5 h-3.5"></i>
                                 <span>Precios Delivery & SKUs</span>
                             </button>
@@ -331,11 +331,21 @@
                         <td class="py-3.5 px-6 font-bold text-slate-900">{{ menu.nombre }}</td>
                         <td class="py-3.5 px-6 font-black text-emerald-600">${{ menu.precio_menus|intdot }}</td>
                         <td class="py-3.5 px-6">
-                            <button class="btn-detalles-menu inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
-                                    data-id="{{ menu.id }}" data-nombre="{{ menu.nombre }}">
-                                <i data-lucide="eye" class="w-3.5 h-3.5"></i>
-                                <span>Ver platos incluidos</span>
-                            </button>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button class="btn-detalles-menu inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
+                                        data-id="{{ menu.id }}" data-nombre="{{ menu.nombre }}">
+                                    <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                                    <span>Ver platos incluidos</span>
+                                </button>
+                                {% if modulos.delivery %}
+                                <button type="button"
+                                        class="btn-ver-price-tiers inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 transition"
+                                        data-entity="menu" data-id="{{ menu.id }}" data-nombre="{{ menu.nombre }}">
+                                    <i data-lucide="tag" class="w-3.5 h-3.5"></i>
+                                    <span>Precios Delivery</span>
+                                </button>
+                                {% endif %}
+                            </div>
                         </td>
                         <td class="py-3.5 px-6 text-right space-x-1">
                             <button class="btn-eliminar-menu inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
@@ -462,8 +472,8 @@
                     <i data-lucide="tag" class="w-4 h-4"></i>
                 </div>
                 <div>
-                    <h3 class="font-extrabold text-base" id="tiers-modal-titulo">Listas de Precios & SKUs</h3>
-                    <p class="text-xs text-slate-400" id="tiers-modal-subtitulo">Tarifas diferenciadas por canal (Local, Uber Eats, Pedidos Ya)</p>
+                    <h3 class="font-extrabold text-base" id="tiers-modal-titulo">Precios y Promos Delivery</h3>
+                    <p class="text-xs text-slate-400" id="tiers-modal-subtitulo">Tarifas y promociones por canal (Local, Uber Eats, Pedidos Ya, Delivery)</p>
                 </div>
             </div>
             <button type="button" id="btn-cerrar-tiers" class="text-slate-400 hover:text-white transition">
@@ -479,7 +489,7 @@
                     <div class="text-xl font-black text-slate-900" id="tiers-precio-base">$0</div>
                 </div>
                 <div class="text-right text-xs text-slate-500 max-w-xs">
-                    Las órdenes de Uber Eats y Pedidos Ya aplican su propio precio y mapean con el SKU externo del catálogo.
+                    El precio y la promoción de cada canal se aplican al vender por Uber Eats, Pedidos Ya o Delivery. El POS los respeta en tiempo real.
                 </div>
             </div>
 
@@ -488,11 +498,13 @@
                 <table class="w-full text-left border-collapse text-xs">
                     <thead>
                         <tr class="bg-slate-100/70 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider">
-                            <th class="py-3 px-4">Canal</th>
-                            <th class="py-3 px-4">Precio Venta</th>
-                            <th class="py-3 px-4">SKU Externo (App)</th>
-                            <th class="py-3 px-4 text-center">Disponible</th>
-                            <th class="py-3 px-4 text-right">Acción</th>
+                            <th class="py-3 px-3">Canal</th>
+                            <th class="py-3 px-3">Precio</th>
+                            <th class="py-3 px-3">Promoción</th>
+                            <th class="py-3 px-3">Valor promo</th>
+                            <th class="py-3 px-3">SKU Externo</th>
+                            <th class="py-3 px-3 text-center">Disponible</th>
+                            <th class="py-3 px-3 text-right">Acción</th>
                         </tr>
                     </thead>
                     <tbody id="tiers-items-tbody" class="divide-y divide-slate-100 font-medium">
@@ -1007,63 +1019,115 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("btn-cerrar-receta-footer").addEventListener("click", () => modalReceta.classList.add("hidden"));
 
 
-    /** 1.1 GESTIÓN DE PRECIOS DELIVERY & SKUS (PRICE TIERS) **/
+    /** 1.1 GESTIÓN DE PRECIOS Y PROMOS DELIVERY (PRICE TIERS: PLATO Y MENÚ) **/
     const modalTiers = document.getElementById("modal-price-tiers");
     const tiersModalTitulo = document.getElementById("tiers-modal-titulo");
     const tiersPrecioBase = document.getElementById("tiers-precio-base");
     const tiersTbody = document.getElementById("tiers-items-tbody");
-    let platoActualTiersId = null;
+    let tiersActuales = { entity: "plato", id: null };
+    let promoChoicesCache = [
+        { value: "NINGUNA", label: "Sin promoción" },
+        { value: "2X1", label: "2x1" },
+        { value: "DESCUENTO_PCT", label: "Descuento %" },
+        { value: "PRECIO_PROMO", label: "Precio promocional" }
+    ];
 
-    const cargarPriceTiers = (platoId) => {
-        platoActualTiersId = platoId;
-        fetch(`/plato/${platoId}/price-tiers/`)
+    const escHtmlTier = (valor) => String(valor === null || valor === undefined ? "" : valor)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
+    const canalesTier = (entity, itemId, sufijo) => {
+        const base = entity === "menu" ? `/menu/${itemId}/` : `/plato/${itemId}/`;
+        return `${base}price-tiers/${sufijo || ""}`;
+    };
+
+    const cargarPriceTiers = (entity, itemId, itemNombre) => {
+        const entidad = entity === "menu" ? "menu" : "plato";
+        tiersActuales = { entity: entidad, id: itemId };
+
+        fetch(canalesTier(entidad, itemId, ""))
             .then(res => res.json())
             .then(data => {
                 if (!data.success) {
-                    window.showToast?.(data.message || "Error al cargar precios", "error");
+                    if (window.showToast) window.showToast(data.message || "Error al cargar precios", "error");
                     return;
                 }
 
-                tiersModalTitulo.textContent = `Precios & SKUs: ${data.plato.nombre}`;
-                tiersPrecioBase.textContent = `$${Math.round(data.plato.precio_base).toLocaleString()} CLP`;
+                if (Array.isArray(data.promo_choices) && data.promo_choices.length) {
+                    promoChoicesCache = data.promo_choices;
+                }
+
+                const info = data.menu || data.plato || {};
+                const nombre = info.nombre || itemNombre || "";
+                const etiquetaEntidad = entidad === "menu" ? "Menú" : "Plato";
+
+                tiersModalTitulo.textContent = `Precios y Promos Delivery — ${etiquetaEntidad}: ${nombre}`;
+                tiersPrecioBase.textContent = `$${Math.round(Number(info.precio_base) || 0).toLocaleString()} CLP`;
                 tiersTbody.innerHTML = "";
 
-                data.tiers.forEach(t => {
+                (data.tiers || []).forEach(t => {
                     const tr = document.createElement("tr");
                     tr.className = "hover:bg-slate-50 transition";
                     const badgeClass = t.canal === 'UberEats' ? 'bg-emerald-100 text-emerald-800' :
                                        (t.canal === 'PedidosYa' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-800');
+
+                    const opcionesPromo = promoChoicesCache.map(c => {
+                        const sel = (t.tipo_promocion || "NINGUNA") === c.value ? " selected" : "";
+                        return `<option value="${escHtmlTier(c.value)}"${sel}>${escHtmlTier(c.label)}</option>`;
+                    }).join("");
+
+                    const esPct = (t.tipo_promocion || "NINGUNA") === "DESCUENTO_PCT";
+                    const esFijo = (t.tipo_promocion || "NINGUNA") === "PRECIO_PROMO";
+                    const valorPromo = (t.valor_promocion === null || t.valor_promocion === undefined)
+                        ? "" : Math.round(Number(t.valor_promocion) * 100) / 100;
+
                     tr.innerHTML = `
-                        <td class="py-3 px-4">
+                        <td class="py-2.5 px-3">
                             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${badgeClass}">
-                                ${t.canal_nombre}
+                                ${escHtmlTier(t.canal_nombre || t.canal)}
                             </span>
                         </td>
-                        <td class="py-3 px-4">
+                        <td class="py-2.5 px-3">
                             <div class="flex items-center gap-1">
                                 <span class="text-slate-400 font-bold">$</span>
-                                <input type="number" min="1" step="100" value="${Math.round(t.precio)}" 
-                                       id="tier-precio-${t.canal}" 
+                                <input type="number" min="1" step="1" value="${Math.round(Number(t.precio) || 0)}"
+                                       id="tier-precio-${escHtmlTier(t.canal)}"
                                        class="w-24 px-2.5 py-1 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500">
                             </div>
                         </td>
-                        <td class="py-3 px-4">
-                            <input type="text" value="${t.sku_externo || ''}" 
-                                   id="tier-sku-${t.canal}" 
-                                   placeholder="Ej: UBER-PLATO-01" 
-                                   class="w-36 px-2.5 py-1 font-mono text-xs border border-slate-300 rounded-lg text-slate-800 focus:ring-2 focus:ring-emerald-500">
+                        <td class="py-2.5 px-3">
+                            <select id="tier-promo-${escHtmlTier(t.canal)}"
+                                    class="w-36 px-2 py-1 border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 bg-white focus:ring-2 focus:ring-emerald-500">
+                                ${opcionesPromo}
+                            </select>
                         </td>
-                        <td class="py-3 px-4 text-center">
-                            <input type="checkbox" id="tier-disp-${t.canal}" ${t.disponible ? 'checked' : ''} 
+                        <td class="py-2.5 px-3">
+                            <input type="number" min="0" step="1" value="${valorPromo}"
+                                   id="tier-valor-promo-${escHtmlTier(t.canal)}"
+                                   placeholder="${esPct ? '% (ej. 20)' : (esFijo ? '$ promo' : '')}"
+                                   ${(esPct || esFijo) ? '' : 'disabled'}
+                                   class="w-24 px-2.5 py-1 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:ring-2 focus:ring-emerald-500">
+                        </td>
+                        <td class="py-2.5 px-3">
+                            <input type="text" value="${escHtmlTier(t.sku_externo || '')}"
+                                   id="tier-sku-${escHtmlTier(t.canal)}"
+                                   placeholder="SKU app"
+                                   class="w-32 px-2 py-1 font-mono text-xs border border-slate-300 rounded-lg text-slate-800 focus:ring-2 focus:ring-emerald-500">
+                        </td>
+                        <td class="py-2.5 px-3 text-center">
+                            <input type="checkbox" id="tier-disp-${escHtmlTier(t.canal)}" ${t.disponible ? 'checked' : ''}
                                    class="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500">
                         </td>
-                        <td class="py-3 px-4 text-right">
-                            <button type="button" 
+                        <td class="py-2.5 px-3 text-right">
+                            <button type="button"
                                     class="btn-guardar-tier inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-sm transition"
-                                    data-canal="${t.canal}">
+                                    data-canal="${escHtmlTier(t.canal)}">
                                 <i data-lucide="check" class="w-3.5 h-3.5"></i>
                                 <span>Guardar</span>
                             </button>
+                            <div class="tier-feedback mt-1 text-[10px] font-bold text-slate-400" data-feedback="${escHtmlTier(t.canal)}"></div>
                         </td>
                     `;
                     tiersTbody.appendChild(tr);
@@ -1074,23 +1138,49 @@ document.addEventListener("DOMContentLoaded", () => {
             })
             .catch(err => {
                 console.error(err);
-                window.showToast?.("Error de comunicación con el servidor", "error");
+                if (window.showToast) window.showToast("Error de comunicación con el servidor", "error");
             });
     };
 
+    // Habilitar/limpiar el valor de promoción según el tipo elegido (delegado).
+    tiersTbody.addEventListener("change", (e) => {
+        const select = e.target.closest("select[id^='tier-promo-']");
+        if (!select) return;
+        const canal = select.id.replace("tier-promo-", "");
+        const input = document.getElementById(`tier-valor-promo-${canal}`);
+        if (!input) return;
+
+        const esPct = select.value === "DESCUENTO_PCT";
+        const esFijo = select.value === "PRECIO_PROMO";
+        input.disabled = !(esPct || esFijo);
+        input.placeholder = esPct ? "% (ej. 20)" : (esFijo ? "$ promo" : "");
+        if (!(esPct || esFijo)) input.value = "";
+    });
+
     tiersTbody.addEventListener("click", (e) => {
         const btn = e.target.closest(".btn-guardar-tier");
-        if (!btn || !platoActualTiersId) return;
+        if (!btn || !tiersActuales.id) return;
 
         const canal = btn.dataset.canal;
         const precio = document.getElementById(`tier-precio-${canal}`).value;
         const sku_externo = document.getElementById(`tier-sku-${canal}`).value;
         const disponible = document.getElementById(`tier-disp-${canal}`).checked;
+        const tipo_promocion = document.getElementById(`tier-promo-${canal}`).value;
+        const valorInput = document.getElementById(`tier-valor-promo-${canal}`);
+        const valor_promocion = valorInput.disabled ? null : valorInput.value;
+        const feedback = tiersTbody.querySelector(`[data-feedback="${canal}"]`);
+
+        const pintarFeedback = (texto, ok) => {
+            if (!feedback) return;
+            feedback.textContent = texto;
+            feedback.style.color = ok ? "#047857" : "#be123c";
+        };
 
         btn.disabled = true;
         btn.classList.add("opacity-50");
+        pintarFeedback("Guardando...", true);
 
-        fetch(`/plato/${platoActualTiersId}/price-tiers/guardar/`, {
+        fetch(canalesTier(tiersActuales.entity, tiersActuales.id, "guardar/"), {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
@@ -1100,28 +1190,36 @@ document.addEventListener("DOMContentLoaded", () => {
                 canal: canal,
                 precio: precio,
                 sku_externo: sku_externo,
-                disponible: disponible
+                disponible: disponible,
+                tipo_promocion: tipo_promocion,
+                valor_promocion: valor_promocion
             })
         })
-        .then(res => res.json())
-        .then(data => {
+        .then(res => res.json().then(data => ({ ok: res.ok, data: data })))
+        .then(({ ok, data }) => {
             btn.disabled = false;
             btn.classList.remove("opacity-50");
-            if (data.success) {
-                window.showToast?.(data.message || "Tarifa actualizada con éxito", "success");
+            if (ok && data.success) {
+                const etiqueta = data.etiqueta_promocion || data.promo_label || "";
+                pintarFeedback(etiqueta ? `Guardado ✓ ${etiqueta}` : "Guardado ✓", true);
+                if (window.showToast) window.showToast(data.message || "Tarifa actualizada con éxito", "success");
             } else {
-                window.showToast?.(data.message || "Error al actualizar tarifa", "error");
+                pintarFeedback(data.message || "Error al guardar", false);
+                if (window.showToast) window.showToast(data.message || "Error al actualizar tarifa", "error");
             }
         })
         .catch(err => {
             btn.disabled = false;
             btn.classList.remove("opacity-50");
-            window.showToast?.("Error al guardar cambios de precio", "error");
+            pintarFeedback("Error de conexión", false);
+            if (window.showToast) window.showToast("Error al guardar cambios de precio", "error");
         });
     });
 
     document.querySelectorAll(".btn-ver-price-tiers").forEach(btn => {
-        btn.addEventListener("click", () => cargarPriceTiers(btn.dataset.id));
+        btn.addEventListener("click", () => {
+            cargarPriceTiers(btn.dataset.entity || "plato", btn.dataset.id, btn.dataset.nombre);
+        });
     });
 
     document.getElementById("btn-cerrar-tiers").addEventListener("click", () => modalTiers.classList.add("hidden"));

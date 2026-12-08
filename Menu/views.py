@@ -1389,7 +1389,8 @@ def guardar_price_tier_plato(request, plato_id):
 
     return JsonResponse({
         "success": True,
-        "message": f"Price tier para {canal} guardado exitosamente."
+        "message": f"Price tier para {canal} guardado exitosamente.",
+        "etiqueta_promocion": etiqueta_promocion(tipo_promocion, valor_promocion),
     })
 
 
@@ -1488,7 +1489,8 @@ def guardar_price_tier_menu(request, menu_id):
 
     return JsonResponse({
         "success": True,
-        "message": f"Price tier para {canal} guardado exitosamente."
+        "message": f"Price tier para {canal} guardado exitosamente.",
+        "etiqueta_promocion": etiqueta_promocion(tipo_promocion, valor_promocion),
     })
 
 
