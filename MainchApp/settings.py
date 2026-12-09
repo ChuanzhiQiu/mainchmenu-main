@@ -39,6 +39,7 @@ else:
         '127.0.0.1',
         'testserver',
         'mainch',
+        'pos.mainch.cl',
         '.vercel.app',
         '.onrender.com',
         '.railway.app',
@@ -58,6 +59,12 @@ else:
         for h in ALLOWED_HOSTS
         if not h.startswith(('localhost', '127.0.0.1', '*', 'testserver')) and ('.' in h)
     ]
+
+# Vercel (and most PaaS) terminate TLS at the edge and forward the original
+# scheme in X-Forwarded-Proto. Without this Django considers every request
+# plain HTTP, which breaks `request.is_secure()`, secure-cookie logic and
+# `build_absolute_uri()` (it would emit http:// URLs behind an HTTPS domain).
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 
 # Application definition

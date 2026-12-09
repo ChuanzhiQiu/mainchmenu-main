@@ -17,6 +17,8 @@ de datos y sin mutaciones). Si alguno falla, documenta una vulnerabilidad real.
 
 from decimal import Decimal
 
+from django.conf import settings
+from django.test import RequestFactory, TestCase
 from rest_framework.test import APITestCase
 
 from Menu.models import Area, Cajero, Categoria, Mesa, Orden, Pago, Restaurante, TurnoCaja
@@ -439,3 +441,41 @@ class AdversarialMultiTenantSecurityTests(APITestCase):
         nombres = [a["nombre"] for a in resp.json()]
         self.assertIn(self.area_a.nombre, nombres)
         self.assertNotIn(self.area_b.nombre, nombres)
+
+
+class ProductionHostConfigTests(TestCase):
+    """Verifica la configuración de despliegue en `https://pos.mainch.cl`.
+
+    El dominio público se sirve desde Vercel, que termina el TLS en el edge y
+    reenvía el esquema original en `X-Forwarded-Proto`. Si `ALLOWED_HOSTS` no
+    incluye el dominio (o falta `SECURE_PROXY_SSL_HEADER`), Django responde
+    `400 DisallowedHost` o genera URLs `http://` en producción.
+    """
+
+    def test_pos_mainch_cl_en_allowed_hosts_por_defecto(self):
+        """El dominio productivo debe estar autorizado sin depender de env vars."""
+        self.assertIn("pos.mainch.cl", settings.ALLOWED_HOSTS)
+
+    def test_csrf_trusted_origins_deriva_pos_mainch_cl(self):
+        """CSRF_TRUSTED_ORIGINS debe derivar el origen HTTPS del dominio."""
+        self.assertIn("https://pos.mainch.cl", settings.CSRF_TRUSTED_ORIGINS)
+
+    def test_secure_proxy_ssl_header_configurado(self):
+        """Django debe reconocer HTTPS a través del reverse proxy de Vercel."""
+        self.assertEqual(
+            settings.SECURE_PROXY_SSL_HEADER, ("HTTP_X_FORWARDED_PROTO", "https")
+        )
+
+    def test_request_https_pos_mainch_cl_no_es_rechazado(self):
+        """Un GET con host productivo y proto https no debe dar 400 ni ser inseguro."""
+        request = RequestFactory().get(
+            "/",
+            HTTP_HOST="pos.mainch.cl",
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        request.META.setdefault("SERVER_NAME", "pos.mainch.cl")
+        request.META.setdefault("SERVER_PORT", "443")
+
+        # get_host() lanza DisallowedHost (origen del 400) si el host no está permitido.
+        self.assertEqual(request.get_host(), "pos.mainch.cl")
+        self.assertTrue(request.is_secure())
