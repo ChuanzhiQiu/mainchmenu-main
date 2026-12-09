@@ -777,7 +777,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const categoriaNombreInput = document.getElementById("categoria-nombre");
     const categoriaOrdenInput = document.getElementById("categoria-orden");
 
-    formCategoria.addEventListener("submit", (e) => {
+    if (formCategoria) formCategoria.addEventListener("submit", (e) => {
         e.preventDefault();
         const formData = new FormData(formCategoria);
         fetch("{% url 'Menu:guardar_categoria' %}", {
@@ -794,9 +794,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.querySelectorAll(".btn-editar-categoria").forEach(btn => {
         btn.addEventListener("click", () => {
-            categoriaIdInput.value = btn.dataset.id;
-            categoriaNombreInput.value = btn.dataset.nombre;
-            categoriaOrdenInput.value = btn.dataset.orden || "";
+            if (categoriaIdInput) categoriaIdInput.value = btn.dataset.id;
+            if (categoriaNombreInput) categoriaNombreInput.value = btn.dataset.nombre;
+            if (categoriaOrdenInput) categoriaOrdenInput.value = btn.dataset.orden || "";
         });
     });
 
@@ -837,6 +837,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     const persistirOrdenCategorias = async (ordenPrevio) => {
+        if (!chipsCategorias) return;
         const chips = Array.from(chipsCategorias.querySelectorAll("[data-cat-id]"));
         const ordenIds = chips.map(chip => parseInt(chip.dataset.catId, 10));
         try {
@@ -906,13 +907,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
     let insumosDisponiblesCache = [];
 
+    // El modal de receta solo existe si el módulo de inventario está habilitado.
+    const recetaHabilitada = !!(modalReceta && recetaTbody && recetaSelectInsumo && formAgregarInsumo);
+
     const cargarReceta = (platoId) => {
+        if (!recetaHabilitada) return;
         platoActualRecetaId = platoId;
         fetch(`/plato/${platoId}/receta/`)
             .then(res => res.json())
             .then(data => {
                 if (!data.success) {
-                    window.showToast?.(data.message || "Error al cargar receta", "error");
+                    if (window.showToast) window.showToast(data.message || "Error al cargar receta", "error");
                     return;
                 }
 
@@ -951,72 +956,80 @@ document.addEventListener("DOMContentLoaded", () => {
                 });
 
                 if (window.lucide) lucide.createIcons();
-                modalReceta.classList.remove("hidden");
+                if (modalReceta) modalReceta.classList.remove("hidden");
             })
             .catch(err => {
                 console.error(err);
-                window.showToast?.("Error al conectar con el servidor", "error");
+                if (window.showToast) window.showToast("Error al conectar con el servidor", "error");
             });
     };
 
-    recetaSelectInsumo.addEventListener("change", () => {
-        const selected = recetaSelectInsumo.options[recetaSelectInsumo.selectedIndex];
-        recetaUnidadLabel.textContent = selected.dataset.unidad || "un";
-    });
+    const cerrarModalReceta = () => {
+        if (modalReceta) modalReceta.classList.add("hidden");
+    };
 
-    // Guardar insumo en receta
-    formAgregarInsumo.addEventListener("submit", (e) => {
-        e.preventDefault();
-        const insumoId = recetaSelectInsumo.value;
-        const cantidad = recetaInputCantidad.value;
-
-        if (!insumoId || !cantidad || !platoActualRecetaId) return;
-
-        fetch(`/plato/${platoActualRecetaId}/receta/guardar/`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-CSRFToken": csrftoken
-            },
-            body: JSON.stringify({ insumo_id: insumoId, cantidad: cantidad })
-        })
-        .then(res => res.json())
-        .then(res => {
-            if (res.success) {
-                window.showToast?.(res.message, "success");
-                formAgregarInsumo.reset();
-                cargarReceta(platoActualRecetaId);
-            } else {
-                window.showToast?.(res.message, "error");
-            }
+    if (recetaHabilitada) {
+        recetaSelectInsumo.addEventListener("change", () => {
+            const selected = recetaSelectInsumo.options[recetaSelectInsumo.selectedIndex];
+            if (recetaUnidadLabel) recetaUnidadLabel.textContent = (selected && selected.dataset.unidad) || "un";
         });
-    });
 
-    // Eliminar item de receta (delegación de eventos)
-    recetaTbody.addEventListener("click", (e) => {
-        const btn = e.target.closest(".btn-eliminar-item-receta");
-        if (!btn) return;
-        const itemId = btn.dataset.id;
-        fetch(`/receta/item/${itemId}/eliminar/`, {
-            method: "POST",
-            headers: { "X-CSRFToken": csrftoken }
-        })
-        .then(res => res.json())
-        .then(res => {
-            if (res.success) {
-                window.showToast?.(res.message, "info");
-                cargarReceta(platoActualRecetaId);
-            }
+        // Guardar insumo en receta
+        formAgregarInsumo.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const insumoId = recetaSelectInsumo.value;
+            const cantidad = recetaInputCantidad ? recetaInputCantidad.value : "";
+
+            if (!insumoId || !cantidad || !platoActualRecetaId) return;
+
+            fetch(`/plato/${platoActualRecetaId}/receta/guardar/`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": csrftoken
+                },
+                body: JSON.stringify({ insumo_id: insumoId, cantidad: cantidad })
+            })
+            .then(res => res.json())
+            .then(res => {
+                if (res.success) {
+                    if (window.showToast) window.showToast(res.message, "success");
+                    formAgregarInsumo.reset();
+                    cargarReceta(platoActualRecetaId);
+                } else if (window.showToast) {
+                    window.showToast(res.message, "error");
+                }
+            });
         });
-    });
 
-    // Botones para abrir modal de receta en tabla
-    document.querySelectorAll(".btn-ver-receta").forEach(btn => {
-        btn.addEventListener("click", () => cargarReceta(btn.dataset.id));
-    });
+        // Eliminar item de receta (delegación de eventos)
+        recetaTbody.addEventListener("click", (e) => {
+            const btn = e.target.closest(".btn-eliminar-item-receta");
+            if (!btn) return;
+            const itemId = btn.dataset.id;
+            fetch(`/receta/item/${itemId}/eliminar/`, {
+                method: "POST",
+                headers: { "X-CSRFToken": csrftoken }
+            })
+            .then(res => res.json())
+            .then(res => {
+                if (res.success) {
+                    if (window.showToast) window.showToast(res.message, "info");
+                    cargarReceta(platoActualRecetaId);
+                }
+            });
+        });
 
-    document.getElementById("btn-cerrar-receta").addEventListener("click", () => modalReceta.classList.add("hidden"));
-    document.getElementById("btn-cerrar-receta-footer").addEventListener("click", () => modalReceta.classList.add("hidden"));
+        // Botones para abrir modal de receta en tabla
+        document.querySelectorAll(".btn-ver-receta").forEach(btn => {
+            btn.addEventListener("click", () => cargarReceta(btn.dataset.id));
+        });
+
+        const btnCerrarReceta = document.getElementById("btn-cerrar-receta");
+        const btnCerrarRecetaFooter = document.getElementById("btn-cerrar-receta-footer");
+        if (btnCerrarReceta) btnCerrarReceta.addEventListener("click", cerrarModalReceta);
+        if (btnCerrarRecetaFooter) btnCerrarRecetaFooter.addEventListener("click", cerrarModalReceta);
+    }
 
 
     /** 1.1 GESTIÓN DE PRECIOS Y PROMOS DELIVERY (PRICE TIERS: PLATO Y MENÚ) **/
@@ -1024,6 +1037,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const tiersModalTitulo = document.getElementById("tiers-modal-titulo");
     const tiersPrecioBase = document.getElementById("tiers-precio-base");
     const tiersTbody = document.getElementById("tiers-items-tbody");
+    // El modal de price tiers solo existe si el módulo de delivery está habilitado.
+    const tiersHabilitado = !!(modalTiers && tiersTbody);
     let tiersActuales = { entity: "plato", id: null };
     let promoChoicesCache = [
         { value: "NINGUNA", label: "Sin promoción" },
@@ -1052,6 +1067,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     const cargarPriceTiers = (entity, itemId, itemNombre) => {
+        if (!tiersHabilitado) return;
         const entidad = entity === "menu" ? "menu" : "plato";
         tiersActuales = { entity: entidad, id: itemId };
 
@@ -1071,8 +1087,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 const nombre = info.nombre || itemNombre || "";
                 const etiquetaEntidad = entidad === "menu" ? "Menú" : "Plato";
 
-                tiersModalTitulo.textContent = `Precios y Promos Delivery — ${etiquetaEntidad}: ${nombre}`;
-                tiersPrecioBase.textContent = `$${Math.round(Number(info.precio_base) || 0).toLocaleString()} CLP`;
+                if (tiersModalTitulo) tiersModalTitulo.textContent = `Precios y Promos Delivery — ${etiquetaEntidad}: ${nombre}`;
+                if (tiersPrecioBase) tiersPrecioBase.textContent = `$${Math.round(Number(info.precio_base) || 0).toLocaleString()} CLP`;
                 tiersTbody.innerHTML = "";
 
                 (data.tiers || []).forEach(t => {
@@ -1142,7 +1158,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 });
 
                 if (window.lucide) lucide.createIcons();
-                modalTiers.classList.remove("hidden");
+                if (modalTiers) modalTiers.classList.remove("hidden");
             })
             .catch(err => {
                 console.error(err);
@@ -1150,88 +1166,92 @@ document.addEventListener("DOMContentLoaded", () => {
             });
     };
 
-    // Habilitar/limpiar el valor de promoción según el tipo elegido (delegado).
-    tiersTbody.addEventListener("change", (e) => {
-        const select = e.target.closest("select[id^='tier-promo-']");
-        if (!select) return;
-        const canal = select.id.replace("tier-promo-", "");
-        const input = document.getElementById(`tier-valor-promo-${canal}`);
-        if (!input) return;
+    if (tiersHabilitado) {
+        // Habilitar/limpiar el valor de promoción según el tipo elegido (delegado).
+        tiersTbody.addEventListener("change", (e) => {
+            const select = e.target.closest("select[id^='tier-promo-']");
+            if (!select) return;
+            const canal = select.id.replace("tier-promo-", "");
+            const input = document.getElementById(`tier-valor-promo-${canal}`);
+            if (!input) return;
 
-        const esPct = select.value === "DESCUENTO_PCT";
-        const esFijo = select.value === "PRECIO_PROMO";
-        input.disabled = !(esPct || esFijo);
-        input.placeholder = esPct ? "% (ej. 20)" : (esFijo ? "$ promo" : "");
-        if (!(esPct || esFijo)) input.value = "";
-    });
+            const esPct = select.value === "DESCUENTO_PCT";
+            const esFijo = select.value === "PRECIO_PROMO";
+            input.disabled = !(esPct || esFijo);
+            input.placeholder = esPct ? "% (ej. 20)" : (esFijo ? "$ promo" : "");
+            if (!(esPct || esFijo)) input.value = "";
+        });
 
-    tiersTbody.addEventListener("click", (e) => {
-        const btn = e.target.closest(".btn-guardar-tier");
-        if (!btn || !tiersActuales.id) return;
+        tiersTbody.addEventListener("click", (e) => {
+            const btn = e.target.closest(".btn-guardar-tier");
+            if (!btn || !tiersActuales.id) return;
 
-        const canal = btn.dataset.canal;
-        const precio = document.getElementById(`tier-precio-${canal}`).value;
-        const sku_externo = document.getElementById(`tier-sku-${canal}`).value;
-        const disponible = document.getElementById(`tier-disp-${canal}`).checked;
-        const tipo_promocion = document.getElementById(`tier-promo-${canal}`).value;
-        const valorInput = document.getElementById(`tier-valor-promo-${canal}`);
-        const valor_promocion = valorInput.disabled ? null : valorInput.value;
-        const feedback = tiersTbody.querySelector(`[data-feedback="${canal}"]`);
+            const canal = btn.dataset.canal;
+            const precio = document.getElementById(`tier-precio-${canal}`).value;
+            const sku_externo = document.getElementById(`tier-sku-${canal}`).value;
+            const disponible = document.getElementById(`tier-disp-${canal}`).checked;
+            const tipo_promocion = document.getElementById(`tier-promo-${canal}`).value;
+            const valorInput = document.getElementById(`tier-valor-promo-${canal}`);
+            const valor_promocion = valorInput.disabled ? null : valorInput.value;
+            const feedback = tiersTbody.querySelector(`[data-feedback="${canal}"]`);
 
-        const pintarFeedback = (texto, ok) => {
-            if (!feedback) return;
-            feedback.textContent = texto;
-            feedback.style.color = ok ? "#047857" : "#be123c";
-        };
+            const pintarFeedback = (texto, ok) => {
+                if (!feedback) return;
+                feedback.textContent = texto;
+                feedback.style.color = ok ? "#047857" : "#be123c";
+            };
 
-        btn.disabled = true;
-        btn.classList.add("opacity-50");
-        pintarFeedback("Guardando...", true);
+            btn.disabled = true;
+            btn.classList.add("opacity-50");
+            pintarFeedback("Guardando...", true);
 
-        fetch(canalesTier(tiersActuales.entity, tiersActuales.id, "guardar/"), {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "X-CSRFToken": csrftoken
-            },
-            body: JSON.stringify({
-                canal: canal,
-                precio: precio,
-                sku_externo: sku_externo,
-                disponible: disponible,
-                tipo_promocion: tipo_promocion,
-                valor_promocion: valor_promocion
+            fetch(canalesTier(tiersActuales.entity, tiersActuales.id, "guardar/"), {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRFToken": csrftoken
+                },
+                body: JSON.stringify({
+                    canal: canal,
+                    precio: precio,
+                    sku_externo: sku_externo,
+                    disponible: disponible,
+                    tipo_promocion: tipo_promocion,
+                    valor_promocion: valor_promocion
+                })
             })
-        })
-        .then(res => res.json().then(data => ({ ok: res.ok, data: data })))
-        .then(({ ok, data }) => {
-            btn.disabled = false;
-            btn.classList.remove("opacity-50");
-            if (ok && data.success) {
-                const etiqueta = data.etiqueta_promocion || data.promo_label || "";
-                pintarFeedback(etiqueta ? `Guardado ✓ ${etiqueta}` : "Guardado ✓", true);
-                if (window.showToast) window.showToast(data.message || "Tarifa actualizada con éxito", "success");
-            } else {
-                pintarFeedback(data.message || "Error al guardar", false);
-                if (window.showToast) window.showToast(data.message || "Error al actualizar tarifa", "error");
-            }
-        })
-        .catch(err => {
-            btn.disabled = false;
-            btn.classList.remove("opacity-50");
-            pintarFeedback("Error de conexión", false);
-            if (window.showToast) window.showToast("Error al guardar cambios de precio", "error");
+            .then(res => res.json().then(data => ({ ok: res.ok, data: data })))
+            .then(({ ok, data }) => {
+                btn.disabled = false;
+                btn.classList.remove("opacity-50");
+                if (ok && data.success) {
+                    const etiqueta = data.etiqueta_promocion || data.promo_label || "";
+                    pintarFeedback(etiqueta ? `Guardado ✓ ${etiqueta}` : "Guardado ✓", true);
+                    if (window.showToast) window.showToast(data.message || "Tarifa actualizada con éxito", "success");
+                } else {
+                    pintarFeedback(data.message || "Error al guardar", false);
+                    if (window.showToast) window.showToast(data.message || "Error al actualizar tarifa", "error");
+                }
+            })
+            .catch(err => {
+                btn.disabled = false;
+                btn.classList.remove("opacity-50");
+                pintarFeedback("Error de conexión", false);
+                if (window.showToast) window.showToast("Error al guardar cambios de precio", "error");
+            });
         });
-    });
 
-    document.querySelectorAll(".btn-ver-price-tiers").forEach(btn => {
-        btn.addEventListener("click", () => {
-            cargarPriceTiers(btn.dataset.entity || "plato", btn.dataset.id, btn.dataset.nombre);
+        document.querySelectorAll(".btn-ver-price-tiers").forEach(btn => {
+            btn.addEventListener("click", () => {
+                cargarPriceTiers(btn.dataset.entity || "plato", btn.dataset.id, btn.dataset.nombre);
+            });
         });
-    });
 
-    document.getElementById("btn-cerrar-tiers").addEventListener("click", () => modalTiers.classList.add("hidden"));
-    document.getElementById("btn-cerrar-tiers-footer").addEventListener("click", () => modalTiers.classList.add("hidden"));
+        const btnCerrarTiers = document.getElementById("btn-cerrar-tiers");
+        const btnCerrarTiersFooter = document.getElementById("btn-cerrar-tiers-footer");
+        if (btnCerrarTiers) btnCerrarTiers.addEventListener("click", () => modalTiers.classList.add("hidden"));
+        if (btnCerrarTiersFooter) btnCerrarTiersFooter.addEventListener("click", () => modalTiers.classList.add("hidden"));
+    }
 
 
     /** 2. SECCIÓN CREAR / EDITAR PLATOS **/
@@ -1245,50 +1265,56 @@ document.addEventListener("DOMContentLoaded", () => {
     const platoNumeroCartaInput = document.getElementById("plato-numero-carta");
     const platoDescripcionInput = document.getElementById("plato-descripcion");
 
-    document.getElementById("btn-crear-plato").addEventListener("click", () => {
-        modalTituloPlato.textContent = "Crear Nuevo Plato";
-        formPlato.reset();
-        platoIdInput.value = "";
-        platoCategoriaSelect.value = "";
-        if (platoNumeroCartaInput) platoNumeroCartaInput.value = "";
-        if (platoDescripcionInput) platoDescripcionInput.value = "";
-        modalPlato.classList.remove("hidden");
-    });
-
-    document.querySelectorAll(".btn-editar-plato").forEach(btn => {
-        btn.addEventListener("click", () => {
-            modalTituloPlato.textContent = "Editar Plato";
-            platoIdInput.value = btn.dataset.id;
-            platoNombreInput.value = btn.dataset.nombre;
-            platoValorInput.value = btn.dataset.valor;
-            platoCategoriaSelect.value = btn.dataset.categoria || "";
-            if (platoNumeroCartaInput) platoNumeroCartaInput.value = btn.dataset.numero || "";
-            if (platoDescripcionInput) platoDescripcionInput.value = btn.dataset.descripcion || "";
+    // El bloque de Platos solo se renderiza en la pestaña de catálogo (no en la de mesas).
+    if (modalPlato && formPlato) {
+        const btnCrearPlato = document.getElementById("btn-crear-plato");
+        if (btnCrearPlato) btnCrearPlato.addEventListener("click", () => {
+            if (modalTituloPlato) modalTituloPlato.textContent = "Crear Nuevo Plato";
+            formPlato.reset();
+            if (platoIdInput) platoIdInput.value = "";
+            if (platoCategoriaSelect) platoCategoriaSelect.value = "";
+            if (platoNumeroCartaInput) platoNumeroCartaInput.value = "";
+            if (platoDescripcionInput) platoDescripcionInput.value = "";
             modalPlato.classList.remove("hidden");
         });
-    });
 
-    const cerrarModalPlato = () => modalPlato.classList.add("hidden");
-    document.getElementById("cerrar-modal-plato").addEventListener("click", cerrarModalPlato);
-    document.getElementById("cancelar-modal-plato").addEventListener("click", cerrarModalPlato);
-
-    formPlato.addEventListener("submit", (e) => {
-        e.preventDefault();
-        const formData = new FormData(formPlato);
-        fetch(formPlato.action, {
-            method: "POST",
-            body: formData,
-            headers: { "X-CSRFToken": csrftoken }
-        })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                window.location.reload();
-            } else {
-                alert("Error: " + data.message);
-            }
+        document.querySelectorAll(".btn-editar-plato").forEach(btn => {
+            btn.addEventListener("click", () => {
+                if (modalTituloPlato) modalTituloPlato.textContent = "Editar Plato";
+                if (platoIdInput) platoIdInput.value = btn.dataset.id;
+                if (platoNombreInput) platoNombreInput.value = btn.dataset.nombre;
+                if (platoValorInput) platoValorInput.value = btn.dataset.valor;
+                if (platoCategoriaSelect) platoCategoriaSelect.value = btn.dataset.categoria || "";
+                if (platoNumeroCartaInput) platoNumeroCartaInput.value = btn.dataset.numero || "";
+                if (platoDescripcionInput) platoDescripcionInput.value = btn.dataset.descripcion || "";
+                modalPlato.classList.remove("hidden");
+            });
         });
-    });
+
+        const btnCerrarModalPlato = document.getElementById("cerrar-modal-plato");
+        const btnCancelarModalPlato = document.getElementById("cancelar-modal-plato");
+        const cerrarModalPlato = () => modalPlato.classList.add("hidden");
+        if (btnCerrarModalPlato) btnCerrarModalPlato.addEventListener("click", cerrarModalPlato);
+        if (btnCancelarModalPlato) btnCancelarModalPlato.addEventListener("click", cerrarModalPlato);
+
+        formPlato.addEventListener("submit", (e) => {
+            e.preventDefault();
+            const formData = new FormData(formPlato);
+            fetch(formPlato.action, {
+                method: "POST",
+                body: formData,
+                headers: { "X-CSRFToken": csrftoken }
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    window.location.reload();
+                } else {
+                    alert("Error: " + data.message);
+                }
+            });
+        });
+    }
 
     // Activar / archivar plato en caliente, sin recargar la página.
     document.querySelectorAll(".btn-toggle-plato-activo").forEach(btn => {
@@ -1338,6 +1364,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const platosSeleccionadosMap = new Map();
 
     const actualizarListaPlatosCombo = () => {
+        if (!listaPlatos || !formMenu) return;
         listaPlatos.innerHTML = "";
         formMenu.querySelectorAll("input[name='platos']").forEach(el => el.remove());
 
@@ -1362,51 +1389,59 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     };
 
-    document.getElementById("btn-crear-menu").addEventListener("click", () => {
-        formMenu.reset();
-        platosSeleccionadosMap.clear();
-        actualizarListaPlatosCombo();
-        modalMenu.classList.remove("hidden");
-    });
-
-    document.getElementById("cerrar-modal-menu").addEventListener("click", () => modalMenu.classList.add("hidden"));
-    document.getElementById("cancelar-modal-menu").addEventListener("click", () => modalMenu.classList.add("hidden"));
-
-    document.getElementById("agregar-plato-menu").addEventListener("click", () => {
-        const id = selectPlatoMenu.value;
-        const nombre = selectPlatoMenu.options[selectPlatoMenu.selectedIndex]?.text;
-        if (id && !platosSeleccionadosMap.has(id)) {
-            platosSeleccionadosMap.set(id, nombre);
+    // El bloque de Menús combos solo se renderiza en la pestaña de catálogo.
+    if (modalMenu && formMenu && listaPlatos && selectPlatoMenu) {
+        const btnCrearMenu = document.getElementById("btn-crear-menu");
+        if (btnCrearMenu) btnCrearMenu.addEventListener("click", () => {
+            formMenu.reset();
+            platosSeleccionadosMap.clear();
             actualizarListaPlatosCombo();
-        }
-    });
+            modalMenu.classList.remove("hidden");
+        });
 
-    formMenu.addEventListener("submit", (e) => {
-        e.preventDefault();
-        if (platosSeleccionadosMap.size === 0) {
-            alert("Debes agregar al menos un plato al combo.");
-            return;
-        }
-        const formData = new FormData(formMenu);
-        fetch(formMenu.action, {
-            method: "POST",
-            body: formData,
-            headers: { "X-CSRFToken": csrftoken }
-        })
-        .then(res => res.json())
-        .then(data => {
-            if (data.success) {
-                window.location.reload();
-            } else {
-                alert("Error: " + data.message);
+        const btnCerrarModalMenu = document.getElementById("cerrar-modal-menu");
+        const btnCancelarModalMenu = document.getElementById("cancelar-modal-menu");
+        if (btnCerrarModalMenu) btnCerrarModalMenu.addEventListener("click", () => modalMenu.classList.add("hidden"));
+        if (btnCancelarModalMenu) btnCancelarModalMenu.addEventListener("click", () => modalMenu.classList.add("hidden"));
+
+        const btnAgregarPlatoMenu = document.getElementById("agregar-plato-menu");
+        if (btnAgregarPlatoMenu) btnAgregarPlatoMenu.addEventListener("click", () => {
+            const id = selectPlatoMenu.value;
+            const selectedOption = selectPlatoMenu.options[selectPlatoMenu.selectedIndex];
+            const nombre = selectedOption ? selectedOption.text : "";
+            if (id && !platosSeleccionadosMap.has(id)) {
+                platosSeleccionadosMap.set(id, nombre);
+                actualizarListaPlatosCombo();
             }
         });
-    });
+
+        formMenu.addEventListener("submit", (e) => {
+            e.preventDefault();
+            if (platosSeleccionadosMap.size === 0) {
+                alert("Debes agregar al menos un plato al combo.");
+                return;
+            }
+            const formData = new FormData(formMenu);
+            fetch(formMenu.action, {
+                method: "POST",
+                body: formData,
+                headers: { "X-CSRFToken": csrftoken }
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.success) {
+                    window.location.reload();
+                } else {
+                    alert("Error: " + data.message);
+                }
+            });
+        });
+    }
 
     // Detalles del menú
     const modalDetalles = document.getElementById("modal-detalles-menu");
     const listaDetallesPlatos = document.getElementById("lista-detalles-platos");
-    document.querySelectorAll(".btn-detalles-menu").forEach(btn => {
+    if (modalDetalles && listaDetallesPlatos) document.querySelectorAll(".btn-detalles-menu").forEach(btn => {
         btn.addEventListener("click", () => {
             fetch(`/menu/detalles/${btn.dataset.id}/`)
                 .then(r => r.json())
@@ -1416,14 +1451,16 @@ document.addEventListener("DOMContentLoaded", () => {
                         data.platos.forEach(p => {
                             listaDetallesPlatos.innerHTML += `<li class="py-2 flex items-center gap-2"><i data-lucide="check" class="w-4 h-4 text-emerald-500"></i> ${p.nombre}</li>`;
                         });
-                        document.getElementById("modal-detalles-titulo").textContent = `Platos en: ${btn.dataset.nombre}`;
+                        const tituloDetalles = document.getElementById("modal-detalles-titulo");
+                        if (tituloDetalles) tituloDetalles.textContent = `Platos en: ${btn.dataset.nombre}`;
                         if (window.lucide) lucide.createIcons();
                         modalDetalles.classList.remove("hidden");
                     }
                 });
         });
     });
-    document.getElementById("cerrar-modal-detalles").addEventListener("click", () => modalDetalles.classList.add("hidden"));
+    const btnCerrarDetalles = document.getElementById("cerrar-modal-detalles");
+    if (btnCerrarDetalles) btnCerrarDetalles.addEventListener("click", () => modalDetalles.classList.add("hidden"));
 
 
     /** 4. ELIMINACIÓN DE PLATOS Y MENÚS **/
@@ -1433,7 +1470,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     document.querySelectorAll(".btn-eliminar").forEach(btn => {
         btn.addEventListener("click", () => {
-            mensajeEliminar.textContent = `¿Seguro que deseas eliminar el plato "${btn.dataset.nombre}"?`;
+            if (mensajeEliminar) mensajeEliminar.textContent = `¿Seguro que deseas eliminar el plato "${btn.dataset.nombre}"?`;
             deleteAction = () => {
                 fetch("/plato/eliminar/", {
                     method: "POST",
@@ -1446,17 +1483,17 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                     const fila = document.getElementById(`fila-plato-${btn.dataset.id}`);
                     if (fila) fila.remove();
-                    modalEliminar.classList.add("hidden");
+                    if (modalEliminar) modalEliminar.classList.add("hidden");
                     if (window.showToast) window.showToast(d.message || 'Plato eliminado.', 'success');
                 });
             };
-            modalEliminar.classList.remove("hidden");
+            if (modalEliminar) modalEliminar.classList.remove("hidden");
         });
     });
 
     document.querySelectorAll(".btn-eliminar-menu").forEach(btn => {
         btn.addEventListener("click", () => {
-            mensajeEliminar.textContent = `¿Seguro que deseas eliminar el menú combo "${btn.dataset.nombre}"?`;
+            if (mensajeEliminar) mensajeEliminar.textContent = `¿Seguro que deseas eliminar el menú combo "${btn.dataset.nombre}"?`;
             deleteAction = () => {
                 fetch("/menu/eliminar/", {
                     method: "POST",
@@ -1469,16 +1506,20 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                     const fila = document.getElementById(`fila-menu-${btn.dataset.id}`);
                     if (fila) fila.remove();
-                    modalEliminar.classList.add("hidden");
+                    if (modalEliminar) modalEliminar.classList.add("hidden");
                     if (window.showToast) window.showToast(d.message || 'Menú eliminado.', 'success');
                 });
             };
-            modalEliminar.classList.remove("hidden");
+            if (modalEliminar) modalEliminar.classList.remove("hidden");
         });
     });
 
-    document.getElementById("cancelar-eliminar").addEventListener("click", () => modalEliminar.classList.add("hidden"));
-    document.getElementById("confirmar-eliminar").addEventListener("click", () => {
+    const btnCancelarEliminar = document.getElementById("cancelar-eliminar");
+    const btnConfirmarEliminar = document.getElementById("confirmar-eliminar");
+    if (btnCancelarEliminar) btnCancelarEliminar.addEventListener("click", () => {
+        if (modalEliminar) modalEliminar.classList.add("hidden");
+    });
+    if (btnConfirmarEliminar) btnConfirmarEliminar.addEventListener("click", () => {
         if (deleteAction) deleteAction();
     });
 
@@ -1542,20 +1583,29 @@ document.addEventListener("DOMContentLoaded", () => {
     // --------------------------- Salones ---------------------------
     const modalSalon = document.getElementById('modal-salon');
     const abrirModalSalon = (salon = null) => {
-        document.getElementById('salon-id').value = salon ? salon.id : '';
-        document.getElementById('salon-nombre').value = salon ? salon.nombre : '';
-        document.getElementById('salon-orden').value = salon ? salon.orden : 0;
-        document.getElementById('modal-salon-titulo').textContent = salon ? 'Editar Salón' : 'Nuevo Salón';
+        if (!modalSalon) return;
+        const idInput = document.getElementById('salon-id');
+        const nombreInput = document.getElementById('salon-nombre');
+        const ordenInput = document.getElementById('salon-orden');
+        const tituloSalon = document.getElementById('modal-salon-titulo');
+        if (idInput) idInput.value = salon ? salon.id : '';
+        if (nombreInput) nombreInput.value = salon ? salon.nombre : '';
+        if (ordenInput) ordenInput.value = salon ? salon.orden : 0;
+        if (tituloSalon) tituloSalon.textContent = salon ? 'Editar Salón' : 'Nuevo Salón';
         ocultarError('modal-salon-error');
         modalSalon.classList.remove('hidden');
     };
-    const cerrarModalSalon = () => modalSalon.classList.add('hidden');
+    const cerrarModalSalon = () => { if (modalSalon) modalSalon.classList.add('hidden'); };
 
-    document.getElementById('btn-crear-salon')?.addEventListener('click', () => abrirModalSalon());
-    document.getElementById('cerrar-modal-salon')?.addEventListener('click', cerrarModalSalon);
-    document.getElementById('cancelar-modal-salon')?.addEventListener('click', cerrarModalSalon);
+    const elBtnCrearSalon = document.getElementById('btn-crear-salon');
+    if (elBtnCrearSalon) elBtnCrearSalon.addEventListener('click', () => abrirModalSalon());
+    const elCerrarModalSalon = document.getElementById('cerrar-modal-salon');
+    if (elCerrarModalSalon) elCerrarModalSalon.addEventListener('click', cerrarModalSalon);
+    const elCancelarModalSalon = document.getElementById('cancelar-modal-salon');
+    if (elCancelarModalSalon) elCancelarModalSalon.addEventListener('click', cerrarModalSalon);
 
-    document.getElementById('confirmar-modal-salon')?.addEventListener('click', async () => {
+    const elConfirmarModalSalon = document.getElementById('confirmar-modal-salon');
+    if (elConfirmarModalSalon) elConfirmarModalSalon.addEventListener('click', async () => {
         const id = document.getElementById('salon-id').value;
         const nombre = document.getElementById('salon-nombre').value.trim();
         const orden = document.getElementById('salon-orden').value;
@@ -1619,21 +1669,31 @@ document.addEventListener("DOMContentLoaded", () => {
     // --------------------------- Mesas ---------------------------
     const modalMesa = document.getElementById('modal-mesa');
     const abrirModalMesa = (mesa = null) => {
-        document.getElementById('mesa-id').value = mesa ? mesa.id : '';
-        document.getElementById('mesa-salon').value = mesa ? mesa.salonId : '';
-        document.getElementById('mesa-numero').value = mesa ? mesa.numero : '';
-        document.getElementById('mesa-capacidad').value = mesa ? mesa.capacidad : 4;
-        document.getElementById('modal-mesa-titulo').textContent = mesa ? 'Editar Mesa' : 'Nueva Mesa';
+        if (!modalMesa) return;
+        const idInput = document.getElementById('mesa-id');
+        const salonInput = document.getElementById('mesa-salon');
+        const numeroInput = document.getElementById('mesa-numero');
+        const capacidadInput = document.getElementById('mesa-capacidad');
+        const tituloMesa = document.getElementById('modal-mesa-titulo');
+        if (idInput) idInput.value = mesa ? mesa.id : '';
+        if (salonInput) salonInput.value = mesa ? mesa.salonId : '';
+        if (numeroInput) numeroInput.value = mesa ? mesa.numero : '';
+        if (capacidadInput) capacidadInput.value = mesa ? mesa.capacidad : 4;
+        if (tituloMesa) tituloMesa.textContent = mesa ? 'Editar Mesa' : 'Nueva Mesa';
         ocultarError('modal-mesa-error');
         modalMesa.classList.remove('hidden');
     };
-    const cerrarModalMesa = () => modalMesa.classList.add('hidden');
+    const cerrarModalMesa = () => { if (modalMesa) modalMesa.classList.add('hidden'); };
 
-    document.getElementById('btn-crear-mesa')?.addEventListener('click', () => abrirModalMesa());
-    document.getElementById('cerrar-modal-mesa')?.addEventListener('click', cerrarModalMesa);
-    document.getElementById('cancelar-modal-mesa')?.addEventListener('click', cerrarModalMesa);
+    const elBtnCrearMesa = document.getElementById('btn-crear-mesa');
+    if (elBtnCrearMesa) elBtnCrearMesa.addEventListener('click', () => abrirModalMesa());
+    const elCerrarModalMesa = document.getElementById('cerrar-modal-mesa');
+    if (elCerrarModalMesa) elCerrarModalMesa.addEventListener('click', cerrarModalMesa);
+    const elCancelarModalMesa = document.getElementById('cancelar-modal-mesa');
+    if (elCancelarModalMesa) elCancelarModalMesa.addEventListener('click', cerrarModalMesa);
 
-    document.getElementById('confirmar-modal-mesa')?.addEventListener('click', async () => {
+    const elConfirmarModalMesa = document.getElementById('confirmar-modal-mesa');
+    if (elConfirmarModalMesa) elConfirmarModalMesa.addEventListener('click', async () => {
         const id = document.getElementById('mesa-id').value;
         const salonId = document.getElementById('mesa-salon').value;
         const numero = document.getElementById('mesa-numero').value.trim();

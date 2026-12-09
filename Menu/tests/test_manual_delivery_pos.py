@@ -17,7 +17,11 @@ Cubre:
 
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 from decimal import Decimal
+from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -794,3 +798,263 @@ class PromoJavaScriptContratoTests(TestCase):
         self.assertIn("function aplicarCanalSeleccionado", texto)
         # Sin sintaxis moderna incompatible con Opera antiguo en el código nuevo.
         self.assertNotIn("PRECIOS_CANALES?.", texto)
+
+
+
+class CrudTemplateModulosApagadosTests(ManualDeliveryBaseTestCase):
+    """Regresion: `/crud/` no debe romper su JS cuando hay modulos opcionales apagados.
+
+    Bug original: con ``modulo_delivery=False`` el modal de price tiers no se
+    renderiza, pero el bloque ``1.1`` del ``DOMContentLoaded`` hacia
+    ``tiersTbody.addEventListener(...)`` sobre ``null``. Ese ``TypeError`` abortaba
+    el callback y dejaba sin listener a ``#btn-crear-plato``, ``.btn-editar-plato``
+    y ``#btn-crear-menu``: la pantalla de Edicion quedaba "muerta" salvo el modal
+    de Receta/Insumos que se enganchaba antes del crash.
+    """
+
+    HARNESS = Path(__file__).resolve().parent / "js" / "crud_domcontentloaded_harness.js"
+
+    def setUp(self):
+        super().setUp()
+        self.categoria = Categoria.objects.create(
+            restaurante=self.tenant, nombre="Fondos", orden=0
+        )
+        self.plato.categoria = self.categoria
+        self.plato.save(update_fields=["categoria"])
+        self.menu = MenuCombo.objects.create(
+            restaurante=self.tenant, nombre="Combo Base", precio_menus=Decimal("8990.00")
+        )
+        Insumo.objects.create(
+            restaurante=self.tenant,
+            codigo="INS-HARINA",
+            nombre="Harina",
+            unidad_medida=Insumo.UNIDAD_KG,
+            stock_actual=Decimal("10.000"),
+        )
+        self.client.logout()
+        self.client.login(username="delivery_admin", password="password123")
+        # Rebinda la sesion de caja del tenant (el login la reinicia) para que el
+        # POS acepte como cajero del restaurante activo.
+        self.activar_sesion(self.tenant)
+
+    # ------------------------------------------------------------------ helpers
+
+    def _configurar_modulos(self, delivery, inventario, salones):
+        self.tenant.modulo_delivery = delivery
+        self.tenant.modulo_inventario = inventario
+        self.tenant.modulo_salones_mesas = salones
+        self.tenant.save(update_fields=[
+            "modulo_delivery", "modulo_inventario", "modulo_salones_mesas",
+        ])
+
+    def _render_crud(self, tab=None):
+        url = f"/r/{self.tenant.slug}/crud/"
+        if tab:
+            url += f"?tab={tab}"
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        return resp.content.decode("utf-8")
+
+    @staticmethod
+    def _sanitizar_template(crudo):
+        """Reemplaza los tags de Django por literales JS validos (no borra el nodo).
+
+        Este test ejecuta el JS, no solo lo compara: por eso `{{ x }}` no puede
+        quedar vacio dentro de una expresion (`const X = ;` no es JS valido).
+        """
+        texto = re.sub(r"\{%\s*csrf_token\s*%\}", "", crudo)
+        # if/else/endif -> literal string (sirve para asignaciones y para URLs).
+        texto = re.sub(
+            r"\{%\s*if\s+[^%]*%\}.*?\{%\s*endif\s*%\}",
+            "/stub-value/",
+            texto,
+            flags=re.S,
+        )
+        texto = re.sub(r"\{%\s*url\s+[^%]*%\}", "/stub-url/", texto)
+        # `modulos.x|yesno:"true,false"` debe seguir siendo boolean.
+        texto = re.sub(
+            r"\{\{\s*[\w.]+\|yesno:[^}]*\}\}",
+            "true",
+            texto,
+        )
+        # Cualquier otro `{{ var }}` se vuelve literal string.
+        texto = re.sub(r"\{\{.*?\}\}", "/stub-value/", texto)
+        return texto
+
+    @classmethod
+    def _extraer_scripts(cls, html):
+        """Devuelve los bloques `<script>` inline (sin tags de Django), como los ve el navegador."""
+        bloques = []
+        for apertura, crudo in re.findall(
+            r"<script((?:\s[^>]*)?)>(.*?)</script>", html, re.S
+        ):
+            atributos = apertura.lower()
+            # `json_script` y otros bloques de datos no son JS ejecutable.
+            if "type=" in atributos and "javascript" not in atributos:
+                continue
+            if "src=" in atributos:
+                continue
+            if "<script" in crudo:
+                continue
+            texto = cls._sanitizar_template(crudo)
+            if texto.strip():
+                bloques.append(texto)
+        return bloques
+
+    def _ids_requeridos(self, delivery, inventario, salones, tab):
+        """Ids que DEBEN tener listener tras DOMContentLoaded segun el HTML renderizado."""
+        requeridos = []
+        if tab != "mesas":
+            if "id=\"btn-crear-plato\"" in self.html_actual:
+                requeridos.append("btn-crear-plato")
+            if "id=\"btn-crear-menu\"" in self.html_actual:
+                requeridos.append("btn-crear-menu")
+            if "id=\"cerrar-modal-plato\"" in self.html_actual:
+                requeridos.append("cerrar-modal-plato")
+            if "id=\"cerrar-modal-menu\"" in self.html_actual:
+                requeridos.append("cerrar-modal-menu")
+        if inventario and tab != "mesas":
+            if "id=\"btn-cerrar-receta\"" in self.html_actual:
+                requeridos.append("btn-cerrar-receta")
+        if delivery and tab != "mesas":
+            if "id=\"btn-cerrar-tiers\"" in self.html_actual:
+                requeridos.append("btn-cerrar-tiers")
+        if salones and tab == "mesas":
+            for _id in ("btn-crear-salon", "btn-crear-mesa", "cerrar-modal-salon", "cerrar-modal-mesa"):
+                if f'id="{_id}"' in self.html_actual:
+                    requeridos.append(_id)
+        return list(dict.fromkeys(requeridos))
+
+    def _ejecutar_domcontentloaded(self, tab=None):
+        """Corre el harness de Node sobre el HTML renderizado. Devuelve el resultado."""
+        self.html_actual = self._render_crud(tab=tab)
+        scripts = self._extraer_scripts(self.html_actual)
+        self.assertTrue(scripts, "No se extrayeron bloques <script> del crud renderizado")
+
+        # Verificacion pura de sintaxis y de sintaxis insegura, sin depender de node.
+        for codigo in scripts:
+            with self.subTest(chequeo="sintaxis-opera"):
+                self.assertNotIn("?.", codigo, "Optional chaining no soportado por Opera antiguo")
+                self.assertNotIn("??", codigo, "Nullish coalescing no soportado por Opera antiguo")
+
+        if not shutil.which("node"):
+            self.skipTest("node no esta en PATH: se omite la ejecucion del DOM simulado")
+
+        requeridos = self._ids_requeridos(
+            self.tenant.modulo_delivery,
+            self.tenant.modulo_inventario,
+            self.tenant.modulo_salones_mesas,
+            tab or "carta",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            payload_path = Path(tmp) / "payload.json"
+            payload_path.write_text(
+                json.dumps({"html": self.html_actual, "scripts": scripts, "required_ids": requeridos}),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["node", str(self.HARNESS), str(payload_path)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        self.assertEqual(proc.returncode, 0, f"Harness fallo: {proc.stderr[:2000]}")
+
+        resultado = json.loads(proc.stdout)
+        self.assertEqual(resultado["errores"], [], "DOMContentLoaded lanzo errores en runtime")
+        self.assertEqual(
+            resultado["faltantes"], [],
+            f"Listeners no enganchados tras DOMContentLoaded: {resultado['faltantes']}",
+        )
+        return resultado
+
+    # -------------------------------------------------------------------- tests
+
+    def test_crud_sin_delivery_con_inventario_no_rompe_el_js(self):
+        """Escenario exacto de produccion: delivery apagado, inventario encendido."""
+        self._configurar_modulos(delivery=False, inventario=True, salones=True)
+
+        resultado = self._ejecutar_domcontentloaded()
+
+        self.assertIn("btn-crear-plato", resultado["attached"])
+        self.assertIn("btn-crear-menu", resultado["attached"])
+        self.assertIn("btn-cerrar-receta", resultado["attached"])
+        self.assertNotIn("btn-cerrar-tiers", resultado["attached"])
+
+    def test_crud_con_delivery_sin_inventario_no_rompe_el_js(self):
+        self._configurar_modulos(delivery=True, inventario=False, salones=True)
+
+        resultado = self._ejecutar_domcontentloaded()
+
+        self.assertIn("btn-crear-plato", resultado["attached"])
+        self.assertIn("btn-crear-menu", resultado["attached"])
+        self.assertIn("btn-cerrar-tiers", resultado["attached"])
+        self.assertNotIn("btn-cerrar-receta", resultado["attached"])
+
+    def test_crud_todos_los_modulos_opcionales_apagados(self):
+        self._configurar_modulos(delivery=False, inventario=False, salones=False)
+
+        resultado = self._ejecutar_domcontentloaded()
+
+        self.assertIn("btn-crear-plato", resultado["attached"])
+        self.assertIn("btn-crear-menu", resultado["attached"])
+
+    def test_crud_todos_los_modulos_encendidos_pestana_carta(self):
+        self._configurar_modulos(delivery=True, inventario=True, salones=True)
+
+        resultado = self._ejecutar_domcontentloaded(tab=None)
+
+        for _id in ("btn-crear-plato", "btn-crear-menu", "btn-cerrar-receta", "btn-cerrar-tiers"):
+            self.assertIn(_id, resultado["attached"])
+
+    def test_crud_todos_los_modulos_encendidos_pestana_mesas(self):
+        self._configurar_modulos(delivery=True, inventario=True, salones=True)
+
+        resultado = self._ejecutar_domcontentloaded(tab="mesas")
+
+        # En ?tab=mesas el catalogo no se renderiza: los modales de plato/menu no existen.
+        self.assertNotIn("btn-crear-plato", resultado["attached"])
+        self.assertIn("btn-crear-salon", resultado["attached"])
+        self.assertIn("btn-crear-mesa", resultado["attached"])
+
+    def test_crud_sin_salones_mesas_con_tab_mesas_cae_a_carta(self):
+        """`?tab=mesas` se degrada a 'carta' si el modulo de salones esta apagado."""
+        self._configurar_modulos(delivery=True, inventario=True, salones=False)
+
+        resultado = self._ejecutar_domcontentloaded(tab="mesas")
+
+        self.assertIn("btn-crear-plato", resultado["attached"])
+        self.assertNotIn("btn-crear-salon", resultado["attached"])
+
+    def test_crud_pedidos_crear_sin_modulos_opcionales_no_rompe_el_js(self):
+        """`pedidos_crear.html` tambien debe ejecutar DOMContentLoaded sin errores."""
+        self._configurar_modulos(delivery=False, inventario=False, salones=False)
+
+        resp = self.client.get(f"/r/{self.tenant.slug}/pedidos/crear/")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode("utf-8")
+        scripts = self._extraer_scripts(html)
+        self.assertTrue(scripts, "No se extrayeron bloques <script> de pedidos_crear")
+
+        for codigo in scripts:
+            with self.subTest(chequeo="sintaxis-opera"):
+                self.assertNotIn("?.", codigo)
+                self.assertNotIn("??", codigo)
+
+        if not shutil.which("node"):
+            self.skipTest("node no esta en PATH: se omite la ejecucion del DOM simulado")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            payload_path = Path(tmp) / "payload.json"
+            payload_path.write_text(
+                json.dumps({"html": html, "scripts": scripts, "required_ids": []}),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["node", str(self.HARNESS), str(payload_path)],
+                capture_output=True, text=True, timeout=60,
+            )
+        self.assertEqual(proc.returncode, 0, f"Harness fallo: {proc.stderr[:2000]}")
+        resultado = json.loads(proc.stdout)
+        self.assertEqual(resultado["errores"], [], "pedidos_crear.html lanzo errores en runtime")

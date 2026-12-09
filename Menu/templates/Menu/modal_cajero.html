@@ -480,7 +480,9 @@ function getCsrfToken() {
             }
         }
     }
-    return cookieValue || document.querySelector('[name=csrfmiddlewaretoken]')?.value || '';
+    if (cookieValue) return cookieValue;
+    const tokenInput = document.querySelector('[name=csrfmiddlewaretoken]');
+    return tokenInput ? tokenInput.value : '';
 }
 
 // Soporte de teclado físico para el ingreso del PIN de cajero.
