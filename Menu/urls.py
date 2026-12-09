@@ -73,6 +73,9 @@ tenant_patterns = [
     path('categoria/reordenar/', tenant_action(views.reordenar_categorias), name='tenant_reordenar_categorias'),
     path('categoria/eliminar/', tenant_action(views.eliminar_categoria), name='tenant_eliminar_categoria'),
     path('plato/toggle-activo/', tenant_action(views.toggle_plato_activo), name='tenant_toggle_plato_activo'),
+    path('plato/toggle-carta/', tenant_action(views.toggle_plato_visible_carta), name='tenant_toggle_plato_visible_carta'),
+    path('plato/subir-imagen/', tenant_action(views.subir_imagen_plato), name='tenant_subir_imagen_plato'),
+    path('menu/subir-imagen/', tenant_action(views.subir_imagen_menu), name='tenant_subir_imagen_menu'),
     path('menu/guardar/', tenant_action(views.guardar_menu), name='tenant_guardar_menu'),
     path('menu/eliminar/', tenant_action(views.eliminar_menu), name='tenant_eliminar_menu'),
     path('menu/detalles/<int:id>/', tenant_action(views.detalles_menu), name='tenant_detalles_menu'),
@@ -134,6 +137,9 @@ urlpatterns = [
     path('api/', include(api_router.urls)),
     path('r/<slug:slug>/api/', include(api_router.urls)),
 
+    # 2.1-ter Carta Pública (sin autenticación, consumida por la web y el chatbot)
+    path('api/public/menu/', views.api_public_menu, name='api_public_menu'),
+
     # 2.2 Canonical Tenant Root: /r/<slug>/...
     path('r/<slug:slug>/', include(tenant_patterns)),
 
@@ -176,6 +182,9 @@ urlpatterns = [
     path('categoria/guardar/', views.guardar_categoria, name='guardar_categoria'),
     path('categoria/reordenar/', views.reordenar_categorias, name='reordenar_categorias'),
     path('plato/toggle-activo/', views.toggle_plato_activo, name='toggle_plato_activo'),
+    path('plato/toggle-carta/', views.toggle_plato_visible_carta, name='toggle_plato_visible_carta'),
+    path('plato/subir-imagen/', views.subir_imagen_plato, name='subir_imagen_plato'),
+    path('menu/subir-imagen/', views.subir_imagen_menu, name='subir_imagen_menu'),
     path('categoria/eliminar/', views.eliminar_categoria, name='eliminar_categoria'),
     path('menu/guardar/', views.guardar_menu, name='guardar_menu'),
     path('menu/eliminar/', views.eliminar_menu, name='eliminar_menu'),

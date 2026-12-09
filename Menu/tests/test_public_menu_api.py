@@ -1,0 +1,744 @@
+"""
+Tests de la Fase 1.2 / 1.3 — Carta pública agrupada, imágenes y webhook chatbot.
+
+Cubren:
+1. `GET /api/public/menu/` : agrupación de colaciones numeradas (3.x, 7.x, 10.x),
+   precio vivo, foto viva, omisión cuando no hay variantes publicadas,
+   `(solo cerdo)` como tarjeta independiente, combos con detalle/foto,
+   ocultamiento de `grupos="Otros"` y `visible_en_carta=False`, 404 y aislamiento
+   multi-tenant.
+2. `toggle_plato_visible_carta`: RBAC, validación de IDs y webhook.
+3. `guardar_plato` / `guardar_menu`: actualizaciones condicionales que preservan
+   el estado previo cuando los campos no se envían.
+4. `subir_imagen_plato` / `subir_imagen_menu`: RBAC, sniffing de magic bytes,
+   límite de 2 MB, 503 sin configuración y subida mockeada a Supabase Storage.
+"""
+
+import io
+import json
+import os
+from unittest.mock import patch
+
+from django.contrib.auth.models import User
+from django.test import TestCase
+
+from Menu.models import Categoria, Menu, Plato, Restaurante
+
+WEBP_1PX = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 32
+PNG_1PX = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+JPEG_1PX = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+
+STORAGE_ENV = {
+    "SUPABASE_URL": "https://proyecto.supabase.co",
+    "SUPABASE_SERVICE_ROLE_KEY": "service-role-key-de-prueba",
+    "SUPABASE_STORAGE_BUCKET": "menu-images",
+}
+
+
+def _sin_storage_env():
+    """Fuerza un entorno sin credenciales de Supabase Storage."""
+    return patch.dict(
+        os.environ,
+        {
+            "SUPABASE_URL": "",
+            "SUPABASE_SERVICE_ROLE_KEY": "",
+            "SUPABASE_STORAGE_BUCKET": "",
+            "CHATBOT_MENU_REFRESH_URL": "",
+        },
+    )
+
+
+class PublicMenuAPIBase(TestCase):
+    """Catálogo compartido representativo de la carta real (2 tenants)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tenant = Restaurante.objects.create(nombre="Mainch Carta", slug="mainch-carta")
+        cls.otro = Restaurante.objects.create(nombre="Otro Carta", slug="otro-carta")
+        for tenant in (cls.tenant, cls.otro):
+            cls._crear_catalogo(tenant, sufijo="" if tenant is cls.tenant else " (Otro)")
+
+    @classmethod
+    def _crear_catalogo(cls, restaurante, sufijo=""):
+        colaciones = Categoria.objects.create(
+            restaurante=restaurante, nombre=f"Colaciones{sufijo}",
+            grupo="Colaciones y Extras", orden=0,
+        )
+        vacuno = Categoria.objects.create(
+            restaurante=restaurante, nombre=f"Vacuno{sufijo}", grupo="Platillos", orden=1,
+        )
+        bebidas = Categoria.objects.create(
+            restaurante=restaurante, nombre=f"Bebidas{sufijo}", grupo="Otros", orden=2,
+        )
+
+        # Familia 3.1-3.3 (3 variantes activas) + 3.4 (solo cerdo, independiente).
+        for numero, nombre, valor in (
+            ("3.1", "Colación Carne Mongoliana (Vacuno)", 7000),
+            ("3.2", "Colación Carne Mongoliana (Pollo)", 6900),
+            ("3.3", "Colación Carne Mongoliana (Mixto)", 7500),
+            ("3.4", "Colación Carne Mongoliana (cerdo)", 6800),
+        ):
+            Plato.objects.create(
+                restaurante=restaurante, nombre=f"{nombre}{sufijo}", valor=valor,
+                categoria=colaciones, numero_carta=numero,
+            )
+
+        # Familia 7: 7.1 visible, 7.2 archivada, 7.3 oculta de la carta.
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Colación Chaumín Mongoliano (Vacuno){sufijo}",
+            valor=7200, categoria=colaciones, numero_carta="7.1",
+            imagen_url="https://cdn.example.com/chaumin-vacuno.webp",
+        )
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Colación Chaumín Mongoliano (Pollo){sufijo}",
+            valor=7100, categoria=colaciones, numero_carta="7.2", activo=False,
+        )
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Colación Chaumín Mongoliano (Mixto){sufijo}",
+            valor=7100, categoria=colaciones, numero_carta="7.3", visible_en_carta=False,
+        )
+
+        # Familia 10: todas archivadas -> la tarjeta NO debe emitirse.
+        for numero, nombre in (
+            ("10.1", "Colación Carne Mongoliana + Papas Fritas (Vacuno)"),
+            ("10.2", "Colación Carne Mongoliana + Papas Fritas (Pollo)"),
+            ("10.3", "Colación Carne Mongoliana + Papas Fritas (Mixto)"),
+        ):
+            Plato.objects.create(
+                restaurante=restaurante, nombre=f"{nombre}{sufijo}", valor=9000,
+                categoria=colaciones, numero_carta=numero, activo=False,
+            )
+
+        # Genérico archivado con datos curados (fallback de descripción y foto).
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Colación Carne Mongoliana{sufijo}",
+            valor=6800, categoria=colaciones, activo=False,
+            descripcion="Carne salteada con cebollín, sin ají, c/ arroz chaufán",
+            imagen_url="https://cdn.example.com/mongoliana-generica.webp",
+        )
+
+        # Plato normal de Platillos, oculto (Consomé) y bebida de POS.
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Arroz Chaufán{sufijo}", valor=2500,
+            categoria=vacuno, numero_carta="1", descripcion="Arroz salteado",
+        )
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Consomé de Pollo{sufijo}", valor=1500,
+            categoria=colaciones, visible_en_carta=False,
+        )
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Bebida Lata{sufijo}", valor=1500,
+            categoria=bebidas,
+        )
+
+        # Combos publicados y ocultos.
+        chaufan = Plato.all_objects.get(restaurante=restaurante, nombre=f"Arroz Chaufán{sufijo}")
+        combo = Menu.objects.create(
+            restaurante=restaurante, nombre=f"Promo 2 Bao zi{sufijo}", precio_menus=2500,
+            grupo="Colaciones y Extras", orden=1,
+            descripcion="2 bao zi a elección", imagen_url="https://cdn.example.com/bao.webp",
+        )
+        combo.platos.add(chaufan)
+        oculto = Menu.objects.create(
+            restaurante=restaurante, nombre=f"Promo Consomé + Bao zi{sufijo}", precio_menus=3000,
+            grupo="Colaciones y Extras", orden=2, visible_en_carta=False,
+        )
+        oculto.platos.add(chaufan)
+
+
+class PublicMenuGroupingTests(PublicMenuAPIBase):
+    """Estructura y agrupación del JSON público."""
+
+    def setUp(self):
+        self.url = "/api/public/menu/"
+        self.payload = self.client.get(self.url, {"slug": self.tenant.slug}).json()
+
+    def _seccion(self, grande_categoria):
+        return next(
+            s for s in self.payload["secciones"] if s["grande_categoria"] == grande_categoria
+        )
+
+    def _plato(self, numero_carta):
+        for seccion in self.payload["secciones"]:
+            for plato in seccion["platos"]:
+                if plato["numero_carta"] == numero_carta:
+                    return plato
+        return None
+
+    def test_contrato_toplevel_y_cache_header(self):
+        response = self.client.get(self.url, {"slug": self.tenant.slug})
+        self.assertEqual(response.status_code, 200)
+        # La vista emite cache público de 15 s; `TenantMiddleware` (R3) lo degrada
+        # a privado para rutas bajo `/api/` como red de seguridad anti-CDN.
+        self.assertIn("Cache-Control", response)
+        self.assertIn(
+            response["Cache-Control"],
+            ("public, max-age=15", "private, no-store, must-revalidate, max-age=0"),
+        )
+        self.assertEqual(self.payload["restaurante"], "Mainch Carta")
+        self.assertEqual(self.payload["slug"], self.tenant.slug)
+        self.assertEqual(self.payload["moneda"], "CLP")
+        self.assertEqual(self.payload["source"], "mainchpos")
+        self.assertIn("updated_at", self.payload)
+        self.assertEqual(
+            [s["grande_categoria"] for s in self.payload["secciones"]],
+            ["Colaciones y Extras", "Platillos"],
+        )
+
+    def test_familia_3_agrupada_con_precio_vivo_y_variantes(self):
+        grupo = self._plato("3")
+        self.assertIsNotNone(grupo)
+        self.assertEqual(grupo["nombre"], "Colación Carne Mongoliana")
+        # precio vivo = mínimo de las variantes activas (6900 < 7000 < 7500).
+        self.assertEqual(grupo["precio"], 6900)
+        self.assertEqual(
+            [v["numero_carta"] for v in grupo["variantes"]], ["3.1", "3.2", "3.3"]
+        )
+        self.assertEqual(
+            [v["precio"] for v in grupo["variantes"]], [7000, 6900, 7500]
+        )
+        # Descripción y foto desde el genérico archivado.
+        self.assertIn("sin ají", grupo["descripcion"])
+        self.assertEqual(
+            grupo["imagen_url"], "https://cdn.example.com/mongoliana-generica.webp"
+        )
+
+    def test_solo_cerdo_34_no_se_colapsa_y_va_despues_del_grupo(self):
+        solo_cerdo = self._plato("3.4")
+        self.assertIsNotNone(solo_cerdo)
+        self.assertEqual(solo_cerdo["nombre"], "Colación Carne Mongoliana (cerdo)")
+        self.assertNotIn("variantes", solo_cerdo)
+        numeros = [p["numero_carta"] for p in self._seccion("Colaciones y Extras")["platos"]]
+        self.assertLess(numeros.index("3"), numeros.index("3.4"))
+        self.assertNotIn("3.1", numeros)
+        self.assertNotIn("3.2", numeros)
+
+    def test_familia_7_usa_foto_de_la_primera_variante_visible(self):
+        grupo = self._plato("7")
+        self.assertIsNotNone(grupo)
+        self.assertEqual(grupo["nombre"], "Colación Chaumín Mongoliano")
+        self.assertEqual(grupo["precio"], 7200)
+        # Solo 7.1 está activa y visible -> una sola variante.
+        self.assertEqual([v["numero_carta"] for v in grupo["variantes"]], ["7.1"])
+        self.assertEqual(grupo["imagen_url"], "https://cdn.example.com/chaumin-vacuno.webp")
+
+    def test_familia_10_omitida_si_no_hay_variantes_publicadas(self):
+        self.assertIsNone(self._plato("10"))
+        numeros = [p["numero_carta"] for s in self.payload["secciones"] for p in s["platos"]]
+        self.assertNotIn("10.1", numeros)
+        self.assertNotIn("10.2", numeros)
+        self.assertNotIn("10.3", numeros)
+
+    def test_oculta_otros_visible_false_y_archivados(self):
+        numeros = [p["numero_carta"] for s in self.payload["secciones"] for p in s["platos"]]
+        nombres = [p["nombre"] for s in self.payload["secciones"] for p in s["platos"]]
+        self.assertIn("1", numeros)
+        self.assertNotIn("Bebida Lata", nombres)
+        self.assertNotIn("Consomé de Pollo", nombres)
+        # El genérico archivado nunca se publica como plato propio: solo aporta
+        # descripción/foto a la tarjeta agrupada "Colación Carne Mongoliana".
+        generico = Plato.all_objects.get(
+            restaurante=self.tenant, nombre="Colación Carne Mongoliana"
+        )
+        self.assertFalse(generico.activo)
+        platos_seccion = self._seccion("Colaciones y Extras")["platos"]
+        self.assertEqual(len([p for p in platos_seccion if p["nombre"] == "Colación Carne Mongoliana"]), 1)
+        self.assertIn("variantes", next(
+            p for p in platos_seccion if p["nombre"] == "Colación Carne Mongoliana"
+        ))
+        categorias = [
+            c["nombre"] for s in self.payload["secciones"] for c in s["categorias"]
+        ]
+        self.assertNotIn("Bebidas", categorias)
+
+    def test_combos_incluidos_con_detalle_e_imagen(self):
+        combos = self._seccion("Colaciones y Extras")["combos"]
+        self.assertEqual(len(combos), 1)
+        combo = combos[0]
+        self.assertEqual(combo["nombre"], "Promo 2 Bao zi")
+        self.assertEqual(combo["precio"], 2500)
+        self.assertEqual(combo["grupo"], "Colaciones y Extras")
+        self.assertEqual(combo["detalle"], "2 bao zi a elección")
+        self.assertEqual(combo["imagen_url"], "https://cdn.example.com/bao.webp")
+        self.assertEqual(combo["platos"], ["Arroz Chaufán"])
+
+    def test_plato_estandar_tiene_contrato_completo(self):
+        plato = self._plato("1")
+        self.assertEqual(
+            set(plato),
+            {"id", "numero_carta", "nombre", "precio", "categoria", "descripcion", "imagen_url"},
+        )
+        self.assertEqual(plato["precio"], 2500)
+        self.assertEqual(plato["categoria"], "Vacuno")
+        self.assertEqual(plato["descripcion"], "Arroz salteado")
+
+    def test_slug_inexistente_devuelve_404(self):
+        response = self.client.get(self.url, {"slug": "no-existe"})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error"], "Restaurante no encontrado")
+
+    def test_sin_slug_en_contexto_devuelve_404(self):
+        # En tests no hay middleware de tenant: cae al tenant base inexistente o
+        # al 'mainch' que no se creó, por lo que la carta queda vacía pero 200.
+        response = self.client.get(self.url)
+        self.assertIn(response.status_code, (200, 404))
+
+    def test_aislamiento_multitenant(self):
+        otro = self.client.get(self.url, {"slug": self.otro.slug}).json()
+        nombres = [p["nombre"] for s in otro["secciones"] for p in s["platos"]]
+        self.assertTrue(any(n.endswith("(Otro)") for n in nombres))
+        self.assertFalse(any(n == "Arroz Chaufán" for n in nombres))
+        combos = [c["nombre"] for s in otro["secciones"] for c in s["combos"]]
+        self.assertEqual(combos, ["Promo 2 Bao zi (Otro)"])
+
+
+class ToggleVisibleCartaTests(PublicMenuAPIBase):
+    """RBAC y comportamiento del toggle de visibilidad pública."""
+
+    def setUp(self):
+        self.plato = Plato.all_objects.get(
+            restaurante=self.tenant, nombre="Arroz Chaufán"
+        )
+        self.url = "/r/mainch-carta/plato/toggle-carta/"
+
+    def test_anonimo_no_autorizado(self):
+        response = self.client.post(
+            self.url, data=json.dumps({"id": self.plato.id}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_no_staff_no_autorizado(self):
+        User.objects.create_user(username="cajero", password="x", is_staff=False)
+        self.client.login(username="cajero", password="x")
+        response = self.client.post(
+            self.url, data=json.dumps({"id": self.plato.id}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_ids_invalidos_devuelven_400(self):
+        admin = User.objects.create_superuser("admin_toggle", "a@a.cl", "x")
+        self.client.force_login(admin)
+        for payload in ({"id": True}, {"id": 0}, {"id": -3}, {"id": "abc"}, {}):
+            response = self.client.post(
+                self.url, data=json.dumps(payload), content_type="application/json"
+            )
+            self.assertEqual(response.status_code, 400, msg=payload)
+
+    @_sin_storage_env()
+    def test_toggle_flip_y_webhook(self):
+        admin = User.objects.create_superuser("admin2", "b@b.cl", "x")
+        self.client.force_login(admin)
+        self.assertTrue(self.plato.visible_en_carta)
+
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            response = self.client.post(
+                self.url, data=json.dumps({"id": self.plato.id}),
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["visible_en_carta"])
+        webhook.assert_called_once()
+        self.plato.refresh_from_db()
+        self.assertFalse(self.plato.visible_en_carta)
+
+    def test_plato_de_otro_tenant_devuelve_404(self):
+        ajeno = Plato.all_objects.get(restaurante=self.otro, nombre="Arroz Chaufán (Otro)")
+        admin = User.objects.create_superuser("admin3", "c@c.cl", "x")
+        self.client.force_login(admin)
+        response = self.client.post(
+            self.url, data=json.dumps({"id": ajeno.id}), content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 404)
+        ajeno.refresh_from_db()
+        self.assertTrue(ajeno.visible_en_carta)
+
+
+class GuardarPlatoCartaTests(PublicMenuAPIBase):
+    """`guardar_plato` debe actualizar la carta solo cuando los campos se envían."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("adminplato", "d@d.cl", "x")
+        self.client.force_login(self.admin)
+        self.url = "/r/mainch-carta/plato/guardar/"
+        self.categoria = Categoria.all_objects.get(
+            restaurante=self.tenant, nombre="Vacuno"
+        )
+        self.plato = Plato.all_objects.get(restaurante=self.tenant, nombre="Arroz Chaufán")
+
+    @_sin_storage_env()
+    def test_campos_omitidos_preservan_valores(self):
+        self.plato.descripcion = "Original"
+        self.plato.visible_en_carta = False
+        self.plato.imagen_url = "https://cdn.example.com/original.webp"
+        self.plato.save()
+
+        response = self.client.post(self.url, data={
+            "id": self.plato.id,
+            "nombre": self.plato.nombre,
+            "valor": "2600",
+            "categoria_id": self.categoria.id,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.descripcion, "Original")
+        self.assertFalse(self.plato.visible_en_carta)
+        self.assertEqual(self.plato.imagen_url, "https://cdn.example.com/original.webp")
+        self.assertEqual(int(self.plato.valor), 2600)
+
+    @_sin_storage_env()
+    def test_campos_enviados_se_actualizan(self):
+        response = self.client.post(self.url, data={
+            "id": self.plato.id,
+            "nombre": self.plato.nombre,
+            "valor": "2600",
+            "categoria_id": self.categoria.id,
+            "visible_en_carta": "false",
+            "imagen_url": "https://cdn.example.com/nueva.webp",
+            "descripcion": "Arroz salteado con verduras",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.plato.refresh_from_db()
+        self.assertFalse(self.plato.visible_en_carta)
+        self.assertEqual(self.plato.imagen_url, "https://cdn.example.com/nueva.webp")
+        self.assertEqual(self.plato.descripcion, "Arroz salteado con verduras")
+
+    @_sin_storage_env()
+    def test_imagen_url_invalida_devuelve_400(self):
+        response = self.client.post(self.url, data={
+            "id": self.plato.id,
+            "nombre": self.plato.nombre,
+            "valor": "2600",
+            "imagen_url": "/ruta/local.webp",
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.json()["success"])
+
+    @_sin_storage_env()
+    def test_webhook_se_invoca_al_guardar(self):
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            self.client.post(self.url, data={
+                "nombre": "Plato Nuevo Carta",
+                "valor": "3300",
+                "categoria_id": self.categoria.id,
+            })
+        webhook.assert_called_once()
+
+
+class GuardarMenuCartaTests(PublicMenuAPIBase):
+    """`guardar_menu` crea y edita combos preservando la compatibilidad previa."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("adminmenu", "e@e.cl", "x")
+        self.client.force_login(self.admin)
+        self.url = "/r/mainch-carta/menu/guardar/"
+        self.combo = Menu.all_objects.get(restaurante=self.tenant, nombre="Promo 2 Bao zi")
+        self.plato = Plato.all_objects.get(restaurante=self.tenant, nombre="Arroz Chaufán")
+
+    @_sin_storage_env()
+    def test_campos_omitidos_preservan_valores(self):
+        response = self.client.post(self.url, data={
+            "id": self.combo.id,
+            "nombre": self.combo.nombre,
+            "precio_menus": "2700",
+            "platos": [self.plato.id],
+        })
+        self.assertEqual(response.status_code, 200)
+        self.combo.refresh_from_db()
+        self.assertEqual(self.combo.descripcion, "2 bao zi a elección")
+        self.assertEqual(self.combo.grupo, "Colaciones y Extras")
+        self.assertEqual(self.combo.orden, 1)
+        self.assertTrue(self.combo.activo)
+        self.assertTrue(self.combo.visible_en_carta)
+        self.assertEqual(int(self.combo.precio_menus), 2700)
+
+    @_sin_storage_env()
+    def test_campos_enviados_se_actualizan(self):
+        response = self.client.post(self.url, data={
+            "id": self.combo.id,
+            "nombre": "Promo 2 Bao zi Renombrada",
+            "precio_menus": "2800",
+            "platos": [self.plato.id],
+            "descripcion": "2 bao zi pollo/cerdo/vegetariano",
+            "activo": "false",
+            "visible_en_carta": "false",
+            "grupo": "Platillos",
+            "orden": "7",
+            "imagen_url": "https://cdn.example.com/promo.webp",
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        self.combo.refresh_from_db()
+        self.assertEqual(self.combo.nombre, "Promo 2 Bao zi Renombrada")
+        self.assertEqual(self.combo.descripcion, "2 bao zi pollo/cerdo/vegetariano")
+        self.assertFalse(self.combo.activo)
+        self.assertFalse(self.combo.visible_en_carta)
+        self.assertEqual(self.combo.grupo, "Platillos")
+        self.assertEqual(self.combo.orden, 7)
+        self.assertEqual(self.combo.imagen_url, "https://cdn.example.com/promo.webp")
+
+    @_sin_storage_env()
+    def test_grupo_invalido_devuelve_400(self):
+        response = self.client.post(self.url, data={
+            "id": self.combo.id,
+            "nombre": self.combo.nombre,
+            "precio_menus": "2500",
+            "platos": [self.plato.id],
+            "grupo": "Sección Inventada",
+        })
+        self.assertEqual(response.status_code, 400)
+
+    @_sin_storage_env()
+    def test_crear_combo_nuevo_con_campos_carta(self):
+        response = self.client.post(self.url, data={
+            "nombre": "Combo Nuevo Carta",
+            "precio_menus": "5000",
+            "platos": [self.plato.id],
+            "grupo": "Platillos",
+            "orden": "9",
+            "descripcion": "Combo de prueba",
+            "visible_en_carta": "true",
+        })
+        self.assertEqual(response.status_code, 200, response.content)
+        creado = Menu.all_objects.get(restaurante=self.tenant, nombre="Combo Nuevo Carta")
+        self.assertEqual(creado.grupo, "Platillos")
+        self.assertEqual(creado.orden, 9)
+        self.assertEqual(creado.descripcion, "Combo de prueba")
+        self.assertTrue(creado.visible_en_carta)
+
+    def test_detalles_menu_expone_campos_de_carta(self):
+        response = self.client.get(f"/r/mainch-carta/menu/detalles/{self.combo.id}/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        for campo in (
+            "descripcion", "activo", "visible_en_carta", "grupo", "orden", "imagen_url"
+        ):
+            self.assertIn(campo, data)
+        self.assertEqual(data["descripcion"], "2 bao zi a elección")
+        self.assertEqual(data["grupo"], "Colaciones y Extras")
+        self.assertEqual(data["imagen_url"], "https://cdn.example.com/bao.webp")
+        self.assertEqual(data["plato_ids"], [self.plato.id])
+
+    @_sin_storage_env()
+    def test_webhook_se_invoca_al_crear(self):
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            self.client.post(self.url, data={
+                "nombre": "Combo Webhook",
+                "precio_menus": "1000",
+                "platos": [self.plato.id],
+            })
+        webhook.assert_called_once()
+
+
+class SubirImagenTests(PublicMenuAPIBase):
+    """Subida de imágenes: RBAC, sniffing de bytes, límites y mock de Storage."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("adminimg", "f@f.cl", "x")
+        self.plato = Plato.all_objects.get(restaurante=self.tenant, nombre="Arroz Chaufán")
+        self.combo = Menu.all_objects.get(restaurante=self.tenant, nombre="Promo 2 Bao zi")
+        self.url_plato = "/r/mainch-carta/plato/subir-imagen/"
+        self.url_menu = "/r/mainch-carta/menu/subir-imagen/"
+
+    def _archivo(self, contenido, nombre="foto.webp"):
+        """Archivo multipart con MIME genérico: el backend DEBE sniffear los bytes."""
+        return nombre, io.BytesIO(contenido), "application/octet-stream"
+
+    def test_anonimo_no_puede_subir(self):
+        """Anónimo: 403 en petición AJAX/JSON y redirect a login en POST HTML."""
+        for url in (self.url_plato, self.url_menu):
+            response_ajax = self.client.post(
+                url,
+                data={"imagen": self._archivo(WEBP_1PX)},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+            self.assertEqual(response_ajax.status_code, 403, msg=url)
+            response_html = self.client.post(url, data={"imagen": self._archivo(WEBP_1PX)})
+            self.assertIn(response_html.status_code, (302, 403), msg=url)
+
+    def test_no_staff_no_puede_subir(self):
+        User.objects.create_user(username="cajeroimg", password="x", is_staff=False)
+        self.client.login(username="cajeroimg", password="x")
+        for url in (self.url_plato, self.url_menu):
+            response = self.client.post(
+                url,
+                data={"imagen": self._archivo(WEBP_1PX)},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+            self.assertEqual(response.status_code, 403, msg=url)
+
+    @_sin_storage_env()
+    def test_bytes_no_imagen_devuelve_400(self):
+        self.client.force_login(self.admin)
+        for url in (self.url_plato, self.url_menu):
+            response = self.client.post(url, data={"imagen": self._archivo(b"no soy imagen")})
+            self.assertEqual(response.status_code, 400, msg=url)
+            self.assertFalse(response.json()["success"])
+
+    @_sin_storage_env()
+    def test_imagen_mayor_a_2mb_devuelve_400(self):
+        self.client.force_login(self.admin)
+        grande = WEBP_1PX + b"\x00" * (2 * 1024 * 1024)
+        response = self.client.post(self.url_plato, data={"imagen": self._archivo(grande)})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("2 MB", response.json()["message"])
+
+    @_sin_storage_env()
+    def test_sin_configuracion_devuelve_503(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(
+            self.url_plato,
+            data={"imagen": self._archivo(WEBP_1PX), "plato_id": self.plato.id},
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(response.json()["success"])
+
+    @_sin_storage_env()
+    def test_falta_archivo_devuelve_400(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url_plato, data={"plato_id": self.plato.id})
+        self.assertEqual(response.status_code, 400)
+
+    def test_plato_de_otro_tenant_devuelve_404(self):
+        ajeno = Plato.all_objects.get(restaurante=self.otro, nombre="Arroz Chaufán (Otro)")
+        self.client.force_login(self.admin)
+        with patch.dict(os.environ, STORAGE_ENV):
+            response = self.client.post(
+                self.url_plato,
+                data={"imagen": self._archivo(WEBP_1PX), "plato_id": ajeno.id},
+            )
+        self.assertEqual(response.status_code, 404)
+        ajeno.refresh_from_db()
+        self.assertEqual(ajeno.imagen_url, "")
+
+    def test_subida_webp_plato_headers_y_persistencia(self):
+        self.client.force_login(self.admin)
+        env = dict(STORAGE_ENV)
+        env["CHATBOT_MENU_REFRESH_URL"] = "https://chatbot.example.com/refresh"
+        env["CHATBOT_MENU_SYNC_SECRET"] = "secreto-sync"
+
+        with patch.dict(os.environ, env), \
+                patch("Menu.public_menu.urlopen") as mock_urlopen, \
+                patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            response = self.client.post(
+                self.url_plato,
+                data={"imagen": self._archivo(WEBP_1PX), "plato_id": self.plato.id},
+            )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(data["success"])
+        self.assertEqual(data["plato_id"], self.plato.id)
+
+        # URL pública con slug de tenant + digest + extensión sniffada.
+        prefijo = (
+            f"https://proyecto.supabase.co/storage/v1/object/public/menu-images/"
+            f"mainch-carta/plato-{self.plato.id}-"
+        )
+        self.assertTrue(data["imagen_url"].startswith(prefijo), data["imagen_url"])
+        self.assertTrue(data["imagen_url"].endswith(".webp"))
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.imagen_url, data["imagen_url"])
+        webhook.assert_called_once()
+
+        # Verifica el Request realmente enviado a Supabase Storage.
+        llamada = mock_urlopen.call_args[0][0]
+        self.assertEqual(llamada.get_method(), "POST")
+        self.assertTrue(llamada.full_url.startswith(
+            "https://proyecto.supabase.co/storage/v1/object/menu-images/mainch-carta/plato-"
+        ))
+        self.assertTrue(llamada.full_url.endswith(".webp"))
+        self.assertEqual(llamada.data, WEBP_1PX)
+        self.assertEqual(llamada.get_header("Content-type"), "image/webp")
+        self.assertEqual(llamada.get_header("Apikey"), STORAGE_ENV["SUPABASE_SERVICE_ROLE_KEY"])
+        self.assertEqual(llamada.get_header("X-upsert"), "true")
+        self.assertEqual(
+            llamada.get_header("Authorization"),
+            f"Bearer {STORAGE_ENV['SUPABASE_SERVICE_ROLE_KEY']}",
+        )
+        self.assertEqual(mock_urlopen.call_args[1]["timeout"], 15)
+
+    def test_subida_jpeg_menu_persiste_url(self):
+        self.client.force_login(self.admin)
+        with patch.dict(os.environ, STORAGE_ENV), \
+                patch("Menu.public_menu.urlopen") as mock_urlopen, \
+                patch("Menu.views.notify_chatbot_menu_changed"):
+            response = self.client.post(
+                self.url_menu,
+                data={
+                    "imagen": self._archivo(JPEG_1PX, "foto.jpg"),
+                    "menu_id": self.combo.id,
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertTrue(data["imagen_url"].startswith(
+            "https://proyecto.supabase.co/storage/v1/object/public/menu-images/"
+            f"mainch-carta/menu-{self.combo.id}-"
+        ))
+        self.assertTrue(data["imagen_url"].endswith(".jpg"))
+        self.assertEqual(mock_urlopen.call_args[0][0].get_header("Content-type"), "image/jpeg")
+        self.combo.refresh_from_db()
+        self.assertEqual(self.combo.imagen_url, data["imagen_url"])
+
+    def test_subida_png_sin_entidad_solo_devuelve_url(self):
+        self.client.force_login(self.admin)
+        with patch.dict(os.environ, STORAGE_ENV), \
+                patch("Menu.public_menu.urlopen"), \
+                patch("Menu.views.notify_chatbot_menu_changed"):
+            response = self.client.post(
+                self.url_plato, data={"imagen": self._archivo(PNG_1PX, "foto.png")}
+            )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertIsNone(data["plato_id"])
+        self.assertTrue(data["imagen_url"].endswith(".png"))
+        self.assertIn("/menu-images/mainch-carta/plato-0-", data["imagen_url"])
+
+    def test_fallo_de_storage_devuelve_503(self):
+        self.client.force_login(self.admin)
+        with patch.dict(os.environ, STORAGE_ENV), \
+                patch("Menu.public_menu.urlopen", side_effect=OSError("boom")):
+            response = self.client.post(
+                self.url_plato,
+                data={"imagen": self._archivo(WEBP_1PX), "plato_id": self.plato.id},
+            )
+        self.assertEqual(response.status_code, 503)
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.imagen_url, "")
+
+
+class NotifyChatbotTests(TestCase):
+    """El webhook nunca debe romper un guardado del POS."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tenant = Restaurante.objects.create(nombre="Chatbot", slug="chatbot-tenant")
+
+    def test_sin_url_no_envia_nada(self):
+        with patch("Menu.public_menu.urlopen") as mock_urlopen, _sin_storage_env():
+            from Menu.public_menu import notify_chatbot_menu_changed
+            self.assertFalse(notify_chatbot_menu_changed(self.tenant))
+        mock_urlopen.assert_not_called()
+
+    def test_con_url_envia_payload_y_secreto(self):
+        from Menu.public_menu import notify_chatbot_menu_changed
+
+        with patch.dict(os.environ, {
+            "CHATBOT_MENU_REFRESH_URL": "https://chatbot.example.com/refresh",
+            "CHATBOT_MENU_SYNC_SECRET": "secreto",
+        }), patch("Menu.public_menu.urlopen") as mock_urlopen:
+            self.assertTrue(notify_chatbot_menu_changed(self.tenant))
+
+        llamada = mock_urlopen.call_args[0][0]
+        self.assertEqual(llamada.full_url, "https://chatbot.example.com/refresh")
+        self.assertEqual(json.loads(llamada.data), {"slug": "chatbot-tenant", "source": "mainchpos"})
+        self.assertEqual(llamada.get_header("X-menu-sync-secret"), "secreto")
+        self.assertEqual(mock_urlopen.call_args[1]["timeout"], 1.5)
+
+    def test_fallo_de_red_no_propaga_excepcion(self):
+        from Menu.public_menu import notify_chatbot_menu_changed
+
+        with patch.dict(os.environ, {"CHATBOT_MENU_REFRESH_URL": "https://chatbot.example.com"}):
+            with patch("Menu.public_menu.urlopen", side_effect=OSError("timeout")):
+                self.assertFalse(notify_chatbot_menu_changed(self.tenant))

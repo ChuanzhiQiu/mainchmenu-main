@@ -15,6 +15,11 @@ import math
 import hashlib
 import re
 from .utils import imprimir_comanda
+from .public_menu import (
+    build_public_menu_payload,
+    notify_chatbot_menu_changed,
+    upload_image_to_supabase_storage,
+)
 from django.core.exceptions import ValidationError
 from django.db import transaction, IntegrityError
 from itertools import groupby
@@ -39,6 +44,7 @@ from Menu.module_gates import module_required
 from src.ai_forecast.config import detectar_configuracion_ia
 
 from django.contrib.auth import authenticate, login, logout
+from django.views.decorators.http import require_GET
 from Menu.terminal_auth import terminal_active_required
 from functools import wraps
 from django.db.models.functions import ExtractHour
@@ -59,6 +65,68 @@ def _plato_sort_key(plato):
         num_parts = tuple(int(n) for n in re.findall(r'\d+', code))
         return (0, num_parts, code.lower(), name_parts)
     return (1, (), "", name_parts)
+
+
+# Interpretaciones aceptadas para los checkboxes HTML enviados por formulario.
+_VALORES_VERDADEROS = {'true', '1', 'on', 'si', 'sí', 'yes'}
+_VALORES_FALSOS = {'false', '0', 'off', 'no', ''}
+
+
+def _parsear_booleano_post(valor, default=True) -> bool:
+    """Normaliza un valor de `request.POST` a booleano (case-insensitive)."""
+    if valor is None:
+        return default
+    texto = str(valor).strip().lower()
+    if texto in _VALORES_VERDADEROS:
+        return True
+    if texto in _VALORES_FALSOS:
+        return False
+    return default
+
+
+def _validar_imagen_url(valor):
+    """
+    Valida una URL de imagen enviada por formulario.
+
+    Returns:
+        tuple[bool, str]: (es_valido, valor_normalizado)
+    """
+    url = (valor or '').strip()
+    if not url:
+        return True, ''
+    if len(url) > 500:
+        return False, url
+    if not (url.startswith('http://') or url.startswith('https://')):
+        return False, url
+    return True, url
+
+
+def _parsear_id_positivo(raw_id):
+    """
+    Valida un ID entrante en un payload JSON.
+
+    Returns:
+        tuple[int | None, JsonResponse | None]: (id, respuesta_de_error)
+    """
+    if raw_id is None or raw_id == '':
+        return None, JsonResponse(
+            {'success': False, 'message': 'ID no proporcionado.'}, status=400
+        )
+    if isinstance(raw_id, bool):
+        return None, JsonResponse(
+            {'success': False, 'message': 'ID inválido.'}, status=400
+        )
+    try:
+        valor = int(raw_id)
+    except (TypeError, ValueError):
+        return None, JsonResponse(
+            {'success': False, 'message': 'ID inválido.'}, status=400
+        )
+    if valor <= 0:
+        return None, JsonResponse(
+            {'success': False, 'message': 'ID inválido.'}, status=400
+        )
+    return valor, None
 
 
 def get_current_restaurante(request=None) -> Restaurante:
@@ -1646,6 +1714,24 @@ def guardar_plato(request):
         editando_numero_carta = 'numero_carta' in request.POST
         numero_carta = (request.POST.get('numero_carta') or '').strip()
 
+        # Campos de la carta pública (Fase 1.1): solo se tocan si vienen en el POST.
+        editando_visible = 'visible_en_carta' in request.POST
+        visible_en_carta = _parsear_booleano_post(
+            request.POST.get('visible_en_carta'), default=True
+        )
+        editando_imagen = 'imagen_url' in request.POST
+        imagen_url = ''
+        if editando_imagen:
+            imagen_valida, imagen_url = _validar_imagen_url(request.POST.get('imagen_url'))
+            if not imagen_valida:
+                return JsonResponse(
+                    {
+                        'success': False,
+                        'message': 'La URL de imagen debe comenzar con http:// o https:// y tener máximo 500 caracteres.',
+                    },
+                    status=400,
+                )
+
         if numero_carta and (
             len(numero_carta) > 16 or not _NUMERO_CARTA_RE.match(numero_carta)
         ):
@@ -1675,7 +1761,12 @@ def guardar_plato(request):
                 plato.descripcion = descripcion
             if editando_numero_carta:
                 plato.numero_carta = numero_carta
+            if editando_visible:
+                plato.visible_en_carta = visible_en_carta
+            if editando_imagen:
+                plato.imagen_url = imagen_url
             plato.save()
+            notify_chatbot_menu_changed(restaurante)
             return JsonResponse({'success': True, 'message': 'Plato editado exitosamente.'})
         else:
             # Crear nuevo plato
@@ -1687,7 +1778,10 @@ def guardar_plato(request):
                 descripcion=descripcion,
                 numero_carta=numero_carta,
                 activo=True,
+                visible_en_carta=visible_en_carta if editando_visible else True,
+                imagen_url=imagen_url if editando_imagen else '',
             )
+            notify_chatbot_menu_changed(restaurante)
             return JsonResponse({'success': True, 'message': 'Plato creado exitosamente.'})
 
     return JsonResponse({'success': False, 'message': 'Método no permitido.'})
@@ -1702,6 +1796,7 @@ def eliminar_plato(request):
         if plato_id:
             plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)
             plato.delete()
+            notify_chatbot_menu_changed(restaurante)
             return JsonResponse({'success': True, 'message': 'Plato eliminado exitosamente.'})
 
         return JsonResponse({'success': False, 'message': 'ID de plato no proporcionado.'})
@@ -1731,9 +1826,11 @@ def guardar_categoria(request):
             categoria.nombre = nombre
             categoria.orden = orden
             categoria.save()
+            notify_chatbot_menu_changed(restaurante)
             return JsonResponse({'success': True, 'message': 'Categoría editada exitosamente.'})
 
         Categoria.objects.create(restaurante=restaurante, nombre=nombre, orden=orden)
+        notify_chatbot_menu_changed(restaurante)
         return JsonResponse({'success': True, 'message': 'Categoría creada exitosamente.'})
 
     return JsonResponse({'success': False, 'message': 'Método no permitido.'})
@@ -1866,6 +1963,7 @@ def toggle_plato_activo(request):
     plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)
     plato.activo = not plato.activo
     plato.save(update_fields=['activo'])
+    notify_chatbot_menu_changed(restaurante)
 
     return JsonResponse({
         'success': True,
@@ -1897,10 +1995,50 @@ def guardar_menu(request):
             if platos_qs.count() != len(set(platos_ids)):
                 return JsonResponse({'success': False, 'message': 'Platos no pertenecen al restaurante.'}, status=400)
 
+            # Campos de la carta pública: solo se actualizan si vienen en el POST
+            # (compatibilidad total con el formulario anterior).
+            campos_extra = {}
+            if 'descripcion' in request.POST:
+                campos_extra['descripcion'] = (request.POST.get('descripcion') or '').strip()
+            if 'activo' in request.POST:
+                campos_extra['activo'] = _parsear_booleano_post(request.POST.get('activo'))
+            if 'visible_en_carta' in request.POST:
+                campos_extra['visible_en_carta'] = _parsear_booleano_post(
+                    request.POST.get('visible_en_carta')
+                )
+            if 'grupo' in request.POST:
+                grupo = (request.POST.get('grupo') or '').strip()
+                grupos_validos = {choice[0] for choice in Menu._meta.get_field('grupo').choices}
+                if grupo not in grupos_validos:
+                    return JsonResponse(
+                        {'success': False, 'message': 'Sección de carta inválida.'}, status=400
+                    )
+                campos_extra['grupo'] = grupo
+            if 'orden' in request.POST:
+                try:
+                    campos_extra['orden'] = max(0, int(request.POST.get('orden') or 0))
+                except (TypeError, ValueError):
+                    return JsonResponse(
+                        {'success': False, 'message': 'El orden debe ser numérico.'}, status=400
+                    )
+            if 'imagen_url' in request.POST:
+                imagen_valida, imagen_url = _validar_imagen_url(request.POST.get('imagen_url'))
+                if not imagen_valida:
+                    return JsonResponse(
+                        {
+                            'success': False,
+                            'message': 'La URL de imagen debe comenzar con http:// o https:// y tener máximo 500 caracteres.',
+                        },
+                        status=400,
+                    )
+                campos_extra['imagen_url'] = imagen_url
+
             if menu_id:
                 menu = get_object_or_404(Menu, id=menu_id, restaurante=restaurante)
                 menu.nombre = nombre
                 menu.precio_menus = precio
+                for campo, valor in campos_extra.items():
+                    setattr(menu, campo, valor)
                 menu.save()
 
                 menu.platos.clear()
@@ -1908,13 +2046,17 @@ def guardar_menu(request):
                     menu.platos.add(plato)
 
                 menu.full_clean()
+                notify_chatbot_menu_changed(restaurante)
                 return JsonResponse({'success': True, 'message': 'Menú editado exitosamente.'})
             else:
-                nuevo_menu = Menu.objects.create(restaurante=restaurante, nombre=nombre, precio_menus=precio)
+                nuevo_menu = Menu.objects.create(
+                    restaurante=restaurante, nombre=nombre, precio_menus=precio, **campos_extra
+                )
                 for plato in platos_qs:
                     nuevo_menu.platos.add(plato)
 
                 nuevo_menu.full_clean()
+                notify_chatbot_menu_changed(restaurante)
                 return JsonResponse({'success': True, 'message': 'Menú creado exitosamente.'})
 
         except ValidationError as e:
@@ -1937,6 +2079,7 @@ def eliminar_menu(request):
 
             menu = get_object_or_404(Menu, id=menu_id, restaurante=restaurante)
             menu.delete()
+            notify_chatbot_menu_changed(restaurante)
 
             return JsonResponse({'success': True, 'message': 'Menú eliminado exitosamente.'})
         except Exception as e:
@@ -1948,9 +2091,164 @@ def detalles_menu(request, id):
     if request.method == 'GET':
         restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
         menu = get_object_or_404(Menu, id=id, restaurante=restaurante)
-        platos = [{"id": plato.id, "nombre": plato.nombre} for plato in menu.platos.all()]
-        return JsonResponse({"success": True, "platos": platos})
+        platos = [
+            {"id": plato.id, "nombre": plato.nombre, "precio": int(plato.valor)}
+            for plato in menu.platos.all()
+        ]
+        return JsonResponse({
+            "success": True,
+            "id": menu.id,
+            "nombre": menu.nombre,
+            "precio_menus": int(menu.precio_menus),
+            "platos": platos,
+            "plato_ids": [plato["id"] for plato in platos],
+            # Campos de la carta pública, para editar combos existentes en crud.html.
+            "descripcion": menu.descripcion or "",
+            "activo": menu.activo,
+            "visible_en_carta": menu.visible_en_carta,
+            "grupo": menu.grupo,
+            "orden": menu.orden,
+            "imagen_url": menu.imagen_url or "",
+        })
     return JsonResponse({"success": False, "message": "Método no permitido."})
+
+
+# -------------------- CARTA PÚBLICA E IMÁGENES (FASE 1.2 / 1.3) -----------------
+
+@require_GET
+def api_public_menu(request):
+    """
+    Carta pública agrupada por secciones, sin autenticación.
+
+    Tenancy: con `?slug=` se resuelve el restaurante explícito (carta multi-local);
+    sin slug se usa el tenant en contexto (sesión / middleware). Jamás se acepta
+    un `restaurante_id` numérico desde el cliente.
+    """
+    slug = (request.GET.get('slug') or '').strip()
+    if slug:
+        restaurante = Restaurante.objects.filter(slug=slug, activo=True).first()
+        if restaurante is None:
+            return JsonResponse({'error': 'Restaurante no encontrado'}, status=404)
+    else:
+        restaurante = get_current_restaurante(request)
+        if restaurante is None:
+            return JsonResponse({'error': 'Restaurante no encontrado'}, status=404)
+
+    response = JsonResponse(build_public_menu_payload(restaurante))
+    # Cache corto en CDN/borde: el POS invalida vía webhook al chatbot.
+    response['Cache-Control'] = 'public, max-age=15'
+    return response
+
+
+@admin_required
+def toggle_plato_visible_carta(request):
+    """Muestra u oculta un plato en la carta pública sin archivar su historial."""
+    if request.method != 'POST':
+        return JsonResponse(
+            {'success': False, 'message': 'Método no permitido.'}, status=405
+        )
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+
+    try:
+        data = json.loads(request.body or '{}')
+    except (TypeError, ValueError):
+        return JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
+
+    plato_id, error = _parsear_id_positivo(data.get('id'))
+    if error is not None:
+        return JsonResponse(
+            {'success': False, 'message': 'ID de plato inválido.'}, status=400
+        )
+
+    plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)
+    plato.visible_en_carta = not plato.visible_en_carta
+    plato.save(update_fields=['visible_en_carta'])
+    notify_chatbot_menu_changed(restaurante)
+
+    return JsonResponse({
+        'success': True,
+        'id': plato.id,
+        'visible_en_carta': plato.visible_en_carta,
+        'message': (
+            'Plato publicado en la carta web.'
+            if plato.visible_en_carta
+            else 'Plato oculto de la carta web.'
+        ),
+    })
+
+
+def _subir_imagen_entidad(request, modelo, campo_id, entity_kind):
+    """
+    Helper común de subida de imágenes (multipart `imagen` + id opcional).
+
+    El tenant SIEMPRE proviene del contexto: un ID de otro restaurante responde 404.
+    """
+    if request.method != 'POST':
+        return JsonResponse(
+            {'success': False, 'message': 'Método no permitido.'}, status=405
+        )
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+
+    archivo = request.FILES.get('imagen')
+    if archivo is None:
+        return JsonResponse(
+            {'success': False, 'message': 'Debe adjuntar una imagen en el campo "imagen".'},
+            status=400,
+        )
+
+    entidad = None
+    raw_id = request.POST.get(campo_id)
+    if raw_id not in (None, ''):
+        entidad_id, error = _parsear_id_positivo(raw_id)
+        if error is not None:
+            return error
+        entidad = get_object_or_404(modelo, id=entidad_id, restaurante=restaurante)
+        target_id = entidad.id
+    else:
+        # Imagen preparada antes de crear la entidad: se firma con el tenant.
+        target_id = 0
+
+    try:
+        file_bytes = archivo.read()
+        imagen_url = upload_image_to_supabase_storage(
+            file_bytes, restaurante.slug, entity_kind, target_id
+        )
+    except ValueError as exc:
+        return JsonResponse({'success': False, 'message': str(exc)}, status=400)
+    except RuntimeError as exc:
+        return JsonResponse({'success': False, 'message': str(exc)}, status=503)
+    except Exception as exc:  # pragma: no cover - salvaguarda ante fallos inesperados
+        logger.warning("Fallo inesperado subiendo imagen (%s): %s", entity_kind, exc)
+        return JsonResponse(
+            {'success': False, 'message': 'No se pudo subir la imagen. Intenta nuevamente.'},
+            status=503,
+        )
+
+    if entidad is not None:
+        entidad.imagen_url = imagen_url
+        entidad.save(update_fields=['imagen_url'])
+
+    notify_chatbot_menu_changed(restaurante)
+
+    return JsonResponse({
+        'success': True,
+        'imagen_url': imagen_url,
+        'plato_id' if entity_kind == 'plato' else 'menu_id': entidad.id if entidad else None,
+    })
+
+
+@admin_required
+def subir_imagen_plato(request):
+    """Sube la foto de un plato a Supabase Storage y persiste su URL."""
+    return _subir_imagen_entidad(request, Plato, 'plato_id', 'plato')
+
+
+@admin_required
+def subir_imagen_menu(request):
+    """Sube la foto de un combo (`Menu`) a Supabase Storage y persiste su URL."""
+    return _subir_imagen_entidad(request, Menu, 'menu_id', 'menu')
 
 
 # -------------------- ANALISIS (DUEÑO / ADMIN) -----------------

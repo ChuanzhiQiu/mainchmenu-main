@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.utils.html import format_html
 from .models import (
-    Plato, Orden, Menu, OrdenItem, Insumo, RecetaItem, MovimientoStock, Restaurante
+    Plato, Orden, Menu, OrdenItem, Insumo, RecetaItem, MovimientoStock, Restaurante, Categoria
 )
 
 
@@ -63,11 +63,25 @@ class RecetaItemInline(admin.TabularInline):
     fields = ('insumo', 'cantidad')
     autocomplete_fields = ['insumo']
 
+# Configuración del modelo Categoria (secciones de la carta pública)
+@admin.register(Categoria)
+class CategoriaAdmin(admin.ModelAdmin):
+    list_display = ('id', 'nombre', 'grupo', 'orden', 'activo')
+    list_filter = ('grupo', 'activo')
+    list_editable = ('grupo', 'orden', 'activo')
+    search_fields = ('nombre',)
+    ordering = ('orden', 'nombre')
+
 # Configuración del modelo Plato con Escandallo Inline
 @admin.register(Plato)
 class PlatoAdmin(admin.ModelAdmin):
-    list_display = ('id', 'nombre', 'valor')
-    search_fields = ('nombre',)
+    list_display = (
+        'id', 'nombre', 'numero_carta', 'categoria', 'valor',
+        'activo', 'visible_en_carta', 'imagen_url'
+    )
+    list_filter = ('activo', 'visible_en_carta', 'categoria__grupo', 'categoria')
+    list_editable = ('visible_en_carta',)
+    search_fields = ('nombre', 'numero_carta', 'descripcion')
     ordering = ('nombre',)
     inlines = [RecetaItemInline]
 
@@ -122,8 +136,14 @@ class MovimientoStockAdmin(admin.ModelAdmin):
 # Configuración del modelo Menu (Combos)
 @admin.register(Menu)
 class MenuAdmin(admin.ModelAdmin):
-    list_display = ('id', 'nombre', 'precio_menus', 'precio_real', 'descuento')
-    search_fields = ('nombre',)
+    list_display = (
+        'id', 'nombre', 'grupo', 'orden', 'precio_menus', 'precio_real', 'descuento',
+        'activo', 'visible_en_carta'
+    )
+    list_filter = ('grupo', 'activo', 'visible_en_carta')
+    list_editable = ('grupo', 'orden', 'visible_en_carta')
+    search_fields = ('nombre', 'descripcion')
+    ordering = ('grupo', 'orden', 'nombre')
     filter_horizontal = ('platos',)
 
 # Configuración inline para OrdenItem

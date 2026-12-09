@@ -1,0 +1,318 @@
+"""
+Tests de la Fase 1.1 — Carta Pública y Fotos.
+
+Cubren:
+1. Defaults y campos nuevos en `Categoria`, `Plato` y `Menu`.
+2. El backfill de datos `0036_backfill_carta_publica` sobre datos realistas de
+   un tenant (grupos, visibilidad, descripciones curadas y combos).
+3. Idempotencia del backfill al re-ejecutarse.
+"""
+
+from importlib import import_module
+
+from django.test import TestCase
+
+from Menu.models import Categoria, Menu, Plato, Restaurante
+
+backfill = import_module('Menu.migrations.0036_backfill_carta_publica')
+FORWARD = backfill.forward
+
+
+class PublicMenuSchemaTests(TestCase):
+    """Estructura del esquema: campos, defaults y choices."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tenant = Restaurante.objects.create(nombre="Mainch Test", slug="mainch-test")
+
+    def test_categoria_grupo_default(self):
+        categoria = Categoria.objects.create(restaurante=self.tenant, nombre="Arroces")
+        self.assertEqual(categoria.grupo, "Platillos")
+        self.assertIn(
+            ("Colaciones y Extras", "Colaciones y Extras"),
+            Categoria._meta.get_field('grupo').choices,
+        )
+
+    def test_plato_campos_carta_publica(self):
+        plato = Plato.objects.create(
+            restaurante=self.tenant, nombre="Carne Mongoliana", valor=6800
+        )
+        self.assertTrue(plato.visible_en_carta)
+        self.assertEqual(plato.imagen_url, "")
+
+        campo = Plato._meta.get_field('visible_en_carta')
+        self.assertTrue(campo.db_index)
+        self.assertEqual(Plato._meta.get_field('imagen_url').max_length, 500)
+
+    def test_menu_campos_carta_publica(self):
+        categoria = Categoria.objects.create(restaurante=self.tenant, nombre="Colaciones")
+        plato = Plato.objects.create(
+            restaurante=self.tenant, nombre="Bao zi", valor=1500, categoria=categoria
+        )
+        combo = Menu.objects.create(
+            restaurante=self.tenant, nombre="Promo 2 Bao zi", precio_menus=2500
+        )
+        combo.platos.add(plato)
+
+        self.assertTrue(combo.activo)
+        self.assertTrue(combo.visible_en_carta)
+        self.assertEqual(combo.grupo, "Platillos")
+        self.assertEqual(combo.orden, 0)
+        self.assertEqual(combo.imagen_url, "")
+
+        for campo in ('activo', 'visible_en_carta'):
+            self.assertTrue(Menu._meta.get_field(campo).db_index)
+
+
+class BackfillCartaPublicaTests(TestCase):
+    """Backfill `0036`: secciones, visibilidad y descripciones curadas."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tenant = Restaurante.objects.create(nombre="Mainch Backfill", slug="mainch-backfill")
+        cls.otro_tenant = Restaurante.objects.create(
+            nombre="Otro Tenant", slug="otro-tenant-backfill"
+        )
+
+    def _crear_catalogo(self, restaurante):
+        """Catálogo mínimo representativo de la carta real del restaurante."""
+        categorias = {}
+        for nombre in (
+            'Arroces', 'Pollo', 'Vacuno', 'Bebidas', 'Extras', 'Colaciones', 'Desayunos',
+        ):
+            categorias[nombre] = Categoria.objects.create(
+                restaurante=restaurante, nombre=nombre
+            )
+
+        datos_platos = [
+            # (nombre, categoria, activo, descripcion previa)
+            ('Arroz Chaufán', 'Arroces', True, ''),
+            ('Carne Mongoliana', 'Vacuno', True, 'Carne salteada'),
+            ('Colación Carne Mongoliana', 'Colaciones', False, 'Carne salteada c/ arroz'),
+            ('Colación Chaumín Mongoliano', 'Colaciones', False, 'Chaumín salteado'),
+            ('Colación Carne Mongoliana + Papas Fritas', 'Colaciones', False, 'x'),
+            ('Colación Carne Mongoliana (Vacuno)', 'Colaciones', True, 'Vacuno salteado c/ arroz chaufán'),
+            ('Colación Carne Mongoliana (Pollo)', 'Colaciones', True, 'Pollo salteado c/ arroz chaufán'),
+            ('Colación Carne Mongoliana (Mixto)', 'Colaciones', True, 'Vacuno y pollo c/ arroz chaufán'),
+            ('Colación Chaumín Mongoliano (Vacuno)', 'Colaciones', True, 'Chaumín salteado con vacuno'),
+            ('Colación Chaumín Mongoliano (Pollo)', 'Colaciones', True, 'Chaumín salteado con pollo'),
+            ('Colación Chaumín Mongoliano (Mixto)', 'Colaciones', True, 'Chaumín mixto (vacuno y pollo)'),
+            ('Colación Carne Mongoliana + Papas Fritas (Vacuno)', 'Colaciones', True, 'Vacuno salteado + papas fritas'),
+            ('Colación Carne Mongoliana + Papas Fritas (Pollo)', 'Colaciones', True, 'Pollo salteado + papas fritas'),
+            ('Colación Carne Mongoliana + Papas Fritas (Mixto)', 'Colaciones', True, 'Mixto (vacuno y pollo) + papas fritas'),
+            ('Colación Chaumín Especial', 'Colaciones', True, ''),
+            ('Bao zi (pollo, cerdo o vegetariano)', 'Desayunos', True, ''),
+            # Insumos / extras de POS que NO deben publicarse.
+            ('Bebida Lata', 'Bebidas', True, ''),
+            ('Salsa', 'Extras', True, ''),
+            ('Vaso Plástico', 'Extras', True, ''),
+            ('Menú Junaeb', 'Extras', True, ''),
+            ('Extra', 'Extras', True, ''),
+            ('Consomé de Pollo', 'Extras', True, ''),
+        ]
+        for nombre, cat, activo, descripcion in datos_platos:
+            Plato.objects.create(
+                restaurante=restaurante,
+                nombre=nombre,
+                valor=1000,
+                categoria=categorias[cat],
+                activo=activo,
+                descripcion=descripcion,
+            )
+
+        combos = [
+            ('Menú para 2 personas', 14900, ''),
+            ('Menú para 3 personas', 25900, ''),
+            ('Menú para 4 personas', 32900, ''),
+            ('Menú para 6 personas', 47900, ''),
+            ('Promo 2 Bao zi', 2500, ''),
+            ('Promo Consomé + Bao zi', 3400, ''),
+            ('Promo Consomé + 2 Bao zi', 4900, ''),
+        ]
+        for nombre, precio, descripcion in combos:
+            Menu.objects.create(
+                restaurante=restaurante,
+                nombre=nombre,
+                precio_menus=precio,
+                descripcion=descripcion,
+            )
+
+    def setUp(self):
+        self._crear_catalogo(self.tenant)
+        self._crear_catalogo(self.otro_tenant)
+
+    def _run_forward(self):
+        FORWARD(import_module('django.apps').apps, None)
+
+    def test_backfill_asigna_grupo_por_categoria(self):
+        self._run_forward()
+        for restaurante in (self.tenant, self.otro_tenant):
+            for nombre in ('Arroces', 'Pollo', 'Vacuno'):
+                self.assertEqual(
+                    Categoria.objects.get(restaurante=restaurante, nombre=nombre).grupo,
+                    "Platillos",
+                )
+            for nombre in ('Extras', 'Colaciones', 'Desayunos'):
+                self.assertEqual(
+                    Categoria.objects.get(restaurante=restaurante, nombre=nombre).grupo,
+                    "Colaciones y Extras",
+                )
+            self.assertEqual(
+                Categoria.objects.get(restaurante=restaurante, nombre='Bebidas').grupo,
+                "Otros",
+            )
+
+    def test_backfill_oculta_bebidas_extras_pos_y_consome(self):
+        self._run_forward()
+        ocultos = ('Bebida Lata', 'Salsa', 'Vaso Plástico', 'Menú Junaeb', 'Extra', 'Consomé de Pollo')
+        for restaurante in (self.tenant, self.otro_tenant):
+            for nombre in ocultos:
+                self.assertFalse(
+                    Plato.objects.get(restaurante=restaurante, nombre=nombre).visible_en_carta,
+                    msg=f"'{nombre}' no debería publicarse en la carta.",
+                )
+            # Un plato de carta normal sigue visible.
+            self.assertTrue(
+                Plato.objects.get(restaurante=restaurante, nombre='Arroz Chaufán').visible_en_carta
+            )
+
+    def test_backfill_preserva_archivados_y_enriquece_genericos(self):
+        self._run_forward()
+        genericos = (
+            'Colación Carne Mongoliana',
+            'Colación Chaumín Mongoliano',
+            'Colación Carne Mongoliana + Papas Fritas',
+        )
+        for nombre in genericos:
+            plato = Plato.objects.get(restaurante=self.tenant, nombre=nombre)
+            self.assertFalse(plato.activo, msg=f"'{nombre}' debe seguir archivado.")
+            self.assertTrue(plato.descripcion, msg=f"'{nombre}' debe tener descripción curada.")
+
+        self.assertIn(
+            'sin ají',
+            Plato.objects.get(
+                restaurante=self.tenant, nombre='Colación Carne Mongoliana'
+            ).descripcion,
+        )
+        self.assertIn(
+            'sin arroz',
+            Plato.objects.get(
+                restaurante=self.tenant, nombre='Colación Chaumín Mongoliano'
+            ).descripcion,
+        )
+
+    def test_backfill_enriquece_variantes_numeradas(self):
+        self._run_forward()
+        esperados = {
+            'Colación Carne Mongoliana (Vacuno)': 'sin ají',
+            'Colación Carne Mongoliana (Pollo)': 'sin ají',
+            'Colación Carne Mongoliana (Mixto)': 'sin ají',
+            'Colación Chaumín Mongoliano (Mixto)': 'sin arroz',
+            'Colación Carne Mongoliana + Papas Fritas (Mixto)': 'papas fritas',
+        }
+        for nombre, fragmento in esperados.items():
+            self.assertIn(
+                fragmento,
+                Plato.objects.get(restaurante=self.tenant, nombre=nombre).descripcion,
+            )
+
+        mixto = Plato.objects.get(
+            restaurante=self.tenant, nombre='Colación Carne Mongoliana (Mixto)'
+        )
+        self.assertIn('vacuno y pollo', mixto.descripcion.lower())
+
+    def test_backfill_descripcion_curada_especial(self):
+        self._run_forward()
+        chaumin = Plato.objects.get(
+            restaurante=self.tenant, nombre='Colación Chaumín Especial'
+        )
+        self.assertIn('(vacuno, pollo y cerdo)', chaumin.descripcion)
+        self.assertIn('(sin arroz)', chaumin.descripcion)
+
+    def test_backfill_combos_y_promos(self):
+        self._run_forward()
+        for restaurante in (self.tenant, self.otro_tenant):
+            for nombre, orden in (
+                ('Menú para 2 personas', 1),
+                ('Menú para 3 personas', 2),
+                ('Menú para 4 personas', 3),
+                ('Menú para 6 personas', 4),
+            ):
+                combo = Menu.objects.get(restaurante=restaurante, nombre=nombre)
+                self.assertTrue(combo.activo)
+                self.assertTrue(combo.visible_en_carta)
+                self.assertEqual(combo.grupo, "Platillos")
+                self.assertEqual(combo.orden, orden)
+                self.assertTrue(combo.descripcion.startswith('1 ') or combo.descripcion.startswith('2 '))
+
+            promo2 = Menu.objects.get(restaurante=restaurante, nombre='Promo 2 Bao zi')
+            self.assertTrue(promo2.activo)
+            self.assertTrue(promo2.visible_en_carta)
+            self.assertEqual(promo2.grupo, "Colaciones y Extras")
+            self.assertEqual(promo2.orden, 1)
+            self.assertIn('rellenos iguales o distintos', promo2.descripcion)
+
+            for nombre, orden in (
+                ('Promo Consomé + Bao zi', 2),
+                ('Promo Consomé + 2 Bao zi', 3),
+            ):
+                promo = Menu.objects.get(restaurante=restaurante, nombre=nombre)
+                self.assertTrue(promo.activo)
+                self.assertFalse(promo.visible_en_carta)
+                self.assertEqual(promo.grupo, "Colaciones y Extras")
+                self.assertEqual(promo.orden, orden)
+                self.assertIn('consomé', promo.descripcion.lower())
+
+    def test_backfill_es_idempotente(self):
+        self._run_forward()
+        estado_1 = list(
+            Plato.all_objects.filter(restaurante=self.tenant)
+            .order_by('nombre')
+            .values_list('nombre', 'descripcion', 'visible_en_carta', 'activo')
+        )
+        combos_1 = list(
+            Menu.all_objects.filter(restaurante=self.tenant)
+            .order_by('nombre')
+            .values_list('nombre', 'activo', 'visible_en_carta', 'grupo', 'orden', 'descripcion')
+        )
+        grupos_1 = list(
+            Categoria.all_objects.filter(restaurante=self.tenant)
+            .order_by('nombre')
+            .values_list('nombre', 'grupo')
+        )
+
+        self._run_forward()
+
+        self.assertEqual(
+            estado_1,
+            list(
+                Plato.all_objects.filter(restaurante=self.tenant)
+                .order_by('nombre')
+                .values_list('nombre', 'descripcion', 'visible_en_carta', 'activo')
+            ),
+        )
+        self.assertEqual(
+            combos_1,
+            list(
+                Menu.all_objects.filter(restaurante=self.tenant)
+                .order_by('nombre')
+                .values_list('nombre', 'activo', 'visible_en_carta', 'grupo', 'orden', 'descripcion')
+            ),
+        )
+        self.assertEqual(
+            grupos_1,
+            list(
+                Categoria.all_objects.filter(restaurante=self.tenant)
+                .order_by('nombre')
+                .values_list('nombre', 'grupo')
+            ),
+        )
+
+    def test_backfill_no_mezcla_tenants(self):
+        self._run_forward()
+        self.assertEqual(
+            Plato.all_objects.filter(restaurante=self.tenant).count(),
+            Plato.all_objects.filter(restaurante=self.otro_tenant).count(),
+        )
+        for plato in Plato.all_objects.filter(restaurante=self.tenant):
+            self.assertEqual(plato.restaurante_id, self.tenant.id)

@@ -248,10 +248,15 @@
                     <tr class="hover:bg-slate-50/80 transition-colors cv-auto-row{% if not plato.activo %} opacity-60{% endif %}" id="fila-plato-{{ plato.id }}" data-activo="{{ plato.activo|yesno:'true,false' }}">
                         <td class="py-3.5 px-6 font-mono text-xs text-slate-400">#{{ plato.id }}</td>
                         <td class="py-3.5 px-6 font-bold text-slate-900">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                                {% if plato.numero_carta %}<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] leading-none">#{{ plato.numero_carta }}</span>{% endif %}
-                                <span>{{ plato.nombre }}</span>
-                                <span class="archivado-pill px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-500 text-[10px] font-semibold{% if plato.activo %} hidden{% endif %}">Archivado</span>
+                            <div class="flex items-center gap-2">
+                                {% if plato.imagen_url %}
+                                <img src="{{ plato.imagen_url }}" alt="Foto de {{ plato.nombre }}" loading="lazy" decoding="async" class="shrink-0" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;">
+                                {% endif %}
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    {% if plato.numero_carta %}<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] leading-none">#{{ plato.numero_carta }}</span>{% endif %}
+                                    <span>{{ plato.nombre }}</span>
+                                    <span class="archivado-pill px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-500 text-[10px] font-semibold{% if plato.activo %} hidden{% endif %}">Archivado</span>
+                                </div>
                             </div>
                         </td>
                         <td class="py-3.5 px-6 font-black text-emerald-600">${{ plato.valor|intdot }}</td>
@@ -275,9 +280,14 @@
                         </td>
                         <td class="py-3.5 px-6 text-right space-x-1">
                             <button class="btn-editar btn-editar-plato inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
-                                    data-id="{{ plato.id }}" data-nombre="{{ plato.nombre }}" data-valor="{{ plato.valor }}" data-categoria="{{ plato.categoria_id|default:'' }}" data-numero="{{ plato.numero_carta|default:'' }}" data-descripcion="{{ plato.descripcion|default:'' }}">
+                                    data-id="{{ plato.id }}" data-nombre="{{ plato.nombre }}" data-valor="{{ plato.valor }}" data-categoria="{{ plato.categoria_id|default:'' }}" data-numero="{{ plato.numero_carta|default:'' }}" data-descripcion="{{ plato.descripcion|default:'' }}" data-visible-en-carta="{{ plato.visible_en_carta|yesno:'true,false' }}" data-imagen-url="{{ plato.imagen_url|default:'' }}">
                                 <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
                                 <span>Editar</span>
+                            </button>
+                            <button type="button" class="btn-toggle-plato-carta inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition {% if plato.visible_en_carta %}bg-emerald-50 hover:bg-emerald-100 text-emerald-700{% else %}bg-slate-50 hover:bg-slate-200 text-slate-500{% endif %}"
+                                    data-id="{{ plato.id }}" data-visible-en-carta="{{ plato.visible_en_carta|yesno:'true,false' }}">
+                                <i data-lucide="{% if plato.visible_en_carta %}book-open{% else %}eye-off{% endif %}" class="w-3.5 h-3.5"></i>
+                                <span class="carta-label">{% if plato.visible_en_carta %}En Carta{% else %}Solo POS{% endif %}</span>
                             </button>
                             <button type="button" class="btn-toggle-plato-activo inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-50 hover:bg-slate-200 text-slate-600 transition"
                                     data-id="{{ plato.id }}" data-activo="{{ plato.activo|yesno:'true,false' }}">
@@ -328,7 +338,19 @@
                     {% for menu in menus %}
                     <tr class="hover:bg-slate-50/80 transition-colors" id="fila-menu-{{ menu.id }}">
                         <td class="py-3.5 px-6 font-mono text-xs text-slate-400">#{{ menu.id }}</td>
-                        <td class="py-3.5 px-6 font-bold text-slate-900">{{ menu.nombre }}</td>
+                        <td class="py-3.5 px-6 font-bold text-slate-900">
+                            <div class="flex items-center gap-2">
+                                {% if menu.imagen_url %}
+                                <img src="{{ menu.imagen_url }}" alt="Foto de {{ menu.nombre }}" loading="lazy" decoding="async" class="shrink-0" style="width:36px;height:36px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;">
+                                {% endif %}
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    <span>{{ menu.nombre }}</span>
+                                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold leading-none {% if menu.visible_en_carta %}bg-emerald-50 text-emerald-700{% else %}bg-slate-200 text-slate-500{% endif %}">
+                                        {% if menu.visible_en_carta %}En Carta{% else %}Oculto{% endif %}
+                                    </span>
+                                </div>
+                            </div>
+                        </td>
                         <td class="py-3.5 px-6 font-black text-emerald-600">${{ menu.precio_menus|intdot }}</td>
                         <td class="py-3.5 px-6">
                             <div class="flex flex-wrap items-center gap-1.5">
@@ -348,6 +370,17 @@
                             </div>
                         </td>
                         <td class="py-3.5 px-6 text-right space-x-1">
+                            <button type="button" class="btn-editar-menu inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+                                    data-id="{{ menu.id }}" data-nombre="{{ menu.nombre }}" data-precio="{{ menu.precio_menus }}"
+                                    data-descripcion="{{ menu.descripcion|default:'' }}"
+                                    data-activo="{{ menu.activo|yesno:'true,false' }}"
+                                    data-visible-en-carta="{{ menu.visible_en_carta|yesno:'true,false' }}"
+                                    data-grupo="{{ menu.grupo|default:'Platillos' }}"
+                                    data-orden="{{ menu.orden|default:0 }}"
+                                    data-imagen-url="{{ menu.imagen_url|default:'' }}">
+                                <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
+                                <span>Editar</span>
+                            </button>
                             <button class="btn-eliminar-menu inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
                                     data-id="{{ menu.id }}" data-nombre="{{ menu.nombre }}">
                                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
@@ -584,11 +617,34 @@
                 </select>
             </div>
 
+            <!-- Foto del plato (comprimida en WebP en el navegador) -->
+            <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl" style="display:flex;gap:10px;align-items:flex-start;">
+                <img id="plato-imagen-preview" alt="Vista previa de la foto" class="shrink-0 hidden" style="width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0;background:#fff;">
+                <div class="flex-1">
+                    <label for="plato-imagen-file" class="block text-xs font-bold text-slate-700 uppercase mb-1">Foto del Plato</label>
+                    <input type="hidden" name="imagen_url" id="plato-imagen-url">
+                    <input type="file" id="plato-imagen-file" accept="image/*"
+                           class="w-full text-[11px] text-slate-600 cursor-pointer">
+                    <div class="flex items-center gap-2 mt-1">
+                        <span id="plato-imagen-status" class="text-[11px] font-semibold text-slate-500"></span>
+                        <button type="button" id="btn-quitar-imagen-plato" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-600 transition">
+                            Quitar foto
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <label for="plato-visible-en-carta" class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" id="plato-visible-en-carta" name="visible_en_carta"
+                       class="w-4 h-4 rounded border-slate-300 text-amber-500">
+                <span class="text-xs font-bold text-slate-700">Visible en carta pública web/WhatsApp</span>
+            </label>
+
             <div class="pt-2 flex justify-end gap-2">
                 <button type="button" id="cancelar-modal-plato" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition">
                     Cancelar
                 </button>
-                <button type="submit" class="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition">
+                <button type="submit" id="btn-guardar-plato" class="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition">
                     Guardar Plato
                 </button>
             </div>
@@ -600,13 +656,14 @@
 <div id="modal-menu" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 hidden">
     <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full mx-4 border border-slate-100 overflow-hidden">
         <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-            <h3 class="font-extrabold text-base">Crear Menú Combo</h3>
+            <h3 class="font-extrabold text-base" id="modal-menu-titulo">Crear Menú Combo</h3>
             <button type="button" id="cerrar-modal-menu" class="text-slate-400 hover:text-white transition">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
         <form id="form-menu" method="POST" action="{% url 'Menu:guardar_menu' %}" class="p-6 space-y-4">
             {% csrf_token %}
+            <input type="hidden" name="id" id="menu-id">
             <div>
                 <label for="menu-nombre" class="block text-xs font-bold text-slate-700 uppercase mb-1">Nombre del Menú</label>
                 <input type="text" id="menu-nombre" name="nombre" required placeholder="Ej: Combo Ejecutivo"
@@ -617,6 +674,59 @@
                 <label for="menu-precio" class="block text-xs font-bold text-slate-700 uppercase mb-1">Precio Total del Combo ($)</label>
                 <input type="number" id="menu-precio" name="precio_menus" step="100" min="0" required placeholder="Ej: 6990"
                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500">
+            </div>
+
+            <div>
+                <label for="menu-descripcion" class="block text-xs font-bold text-slate-700 uppercase mb-1">Detalle público en carta/bot</label>
+                <textarea id="menu-descripcion" name="descripcion" rows="2" placeholder="Ej: Incluye bebida y postre del día"
+                          class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500"></textarea>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label for="menu-grupo" class="block text-xs font-bold text-slate-700 uppercase mb-1">Sección en Carta</label>
+                    <select id="menu-grupo" name="grupo"
+                            class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500">
+                        <option value="Platillos">Platillos</option>
+                        <option value="Colaciones y Extras">Colaciones y Extras</option>
+                        <option value="Otros">Otros</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="menu-orden" class="block text-xs font-bold text-slate-700 uppercase mb-1">Orden</label>
+                    <input type="number" id="menu-orden" name="orden" min="0" value="0"
+                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-amber-500">
+                </div>
+            </div>
+
+            <!-- Foto del combo (comprimida en WebP en el navegador) -->
+            <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl" style="display:flex;gap:10px;align-items:flex-start;">
+                <img id="menu-imagen-preview" alt="Vista previa de la foto" class="shrink-0 hidden" style="width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0;background:#fff;">
+                <div class="flex-1">
+                    <label for="menu-imagen-file" class="block text-xs font-bold text-slate-700 uppercase mb-1">Foto del Combo</label>
+                    <input type="hidden" name="imagen_url" id="menu-imagen-url">
+                    <input type="file" id="menu-imagen-file" accept="image/*"
+                           class="w-full text-[11px] text-slate-600 cursor-pointer">
+                    <div class="flex items-center gap-2 mt-1">
+                        <span id="menu-imagen-status" class="text-[11px] font-semibold text-slate-500"></span>
+                        <button type="button" id="btn-quitar-imagen-menu" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-600 transition">
+                            Quitar foto
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3">
+                <label for="menu-activo" class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="menu-activo" name="activo" checked
+                           class="w-4 h-4 rounded border-slate-300 text-amber-500">
+                    <span class="text-xs font-bold text-slate-700">Activo en POS</span>
+                </label>
+                <label for="menu-visible-en-carta" class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="menu-visible-en-carta" name="visible_en_carta" checked
+                           class="w-4 h-4 rounded border-slate-300 text-amber-500">
+                    <span class="text-xs font-bold text-slate-700">Visible en carta</span>
+                </label>
             </div>
 
             <div class="pt-2">
@@ -644,7 +754,7 @@
                 <button type="button" id="cancelar-modal-menu" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition">
                     Cancelar
                 </button>
-                <button type="submit" class="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition">
+                <button type="submit" id="btn-guardar-menu" class="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs rounded-xl shadow-sm transition">
                     Crear Menú
                 </button>
             </div>
@@ -774,6 +884,88 @@ document.addEventListener("DOMContentLoaded", () => {
         return cookieValue;
     };
     const csrftoken = getCookie('csrftoken');
+
+    /**
+     * Comprime una imagen en el navegador a WebP (máx. `maxDim` px, calidad 0.82).
+     * Evita subir fotos de celular de 5 MB al POS: menos datos móviles y carga
+     * más rápida de la carta pública. Si el navegador no exporta WebP, usa JPEG.
+     */
+    const cargarImagenParaCompresion = (file) => {
+        if (window.createImageBitmap) {
+            return window.createImageBitmap(file).catch(() => cargarImagenConObjetoUrl(file));
+        }
+        return cargarImagenConObjetoUrl(file);
+    };
+
+    const cargarImagenConObjetoUrl = (file) => new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            resolve(img);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error("No se pudo leer la imagen seleccionada."));
+        };
+        img.src = url;
+    });
+
+    const compressImageToWebp = async (file, maxDim = 900, quality = 0.82) => {
+        const fuente = await cargarImagenParaCompresion(file);
+        const anchoOriginal = fuente.width || 0;
+        const altoOriginal = fuente.height || 0;
+        if (!anchoOriginal || !altoOriginal) {
+            throw new Error("La imagen seleccionada no es válida.");
+        }
+
+        const escala = Math.min(1, maxDim / Math.max(anchoOriginal, altoOriginal));
+        const ancho = Math.max(1, Math.round(anchoOriginal * escala));
+        const alto = Math.max(1, Math.round(altoOriginal * escala));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = ancho;
+        canvas.height = alto;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("El navegador no permite procesar la imagen.");
+        ctx.drawImage(fuente, 0, 0, ancho, alto);
+        if (fuente.close) fuente.close();
+
+        const aBlob = (mime) => new Promise((resolve) => canvas.toBlob(resolve, mime, quality));
+        let blob = await aBlob("image/webp");
+        // Navegadores sin export WebP devuelven PNG: se cae a JPEG, que sí soportan.
+        if (!blob || blob.type !== "image/webp") blob = await aBlob("image/jpeg");
+        if (!blob) throw new Error("No se pudo comprimir la imagen.");
+        if (blob.size > 5 * 1024 * 1024) {
+            throw new Error("La imagen sigue siendo muy grande (máx. 5 MB).");
+        }
+        return blob;
+    };
+
+    /**
+     * Sube la foto comprimida al endpoint del tenant y devuelve la URL pública.
+     * `campoId` es `plato_id` o `menu_id`: solo se envía al editar una entidad
+     * existente, para no asignar la imagen a un registro recién creado.
+     */
+    const subirImagenComprimida = async (url, file, campoId, entidadId) => {
+        const blob = await compressImageToWebp(file);
+        const nombreBase = (file.name || "imagen").replace(/\.[^.]+$/, "");
+        const extension = blob.type === "image/webp" ? ".webp" : ".jpg";
+        const formData = new FormData();
+        formData.append("imagen", blob, nombreBase + extension);
+        if (entidadId) formData.append(campoId, entidadId);
+
+        const resp = await fetch(url, {
+            method: "POST",
+            body: formData,
+            headers: { "X-CSRFToken": csrftoken }
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.success || !data.imagen_url) {
+            throw new Error(data.message || "No se pudo subir la imagen.");
+        }
+        return data.imagen_url;
+    };
 
     /** 0. SECCIÓN CATEGORÍAS **/
     const formCategoria = document.getElementById("form-categoria");
@@ -1333,6 +1525,38 @@ document.addEventListener("DOMContentLoaded", () => {
     const platoCategoriaSelect = document.getElementById("plato-categoria");
     const platoNumeroCartaInput = document.getElementById("plato-numero-carta");
     const platoDescripcionInput = document.getElementById("plato-descripcion");
+    const platoVisibleCartaInput = document.getElementById("plato-visible-en-carta");
+    const platoImagenUrlInput = document.getElementById("plato-imagen-url");
+    const platoImagenFileInput = document.getElementById("plato-imagen-file");
+    const platoImagenPreview = document.getElementById("plato-imagen-preview");
+    const platoImagenStatus = document.getElementById("plato-imagen-status");
+    const btnQuitarImagenPlato = document.getElementById("btn-quitar-imagen-plato");
+    const btnGuardarPlato = document.getElementById("btn-guardar-plato");
+
+    // Estado de la subida de foto: bloquea el guardado mientras viaja al servidor
+    // para que nunca se persista una URL vacía/stale.
+    let subiendoImagenPlato = false;
+
+    const pintarPreviewPlato = (url) => {
+        if (platoImagenUrlInput) platoImagenUrlInput.value = url || "";
+        if (!platoImagenPreview) return;
+        if (url) {
+            platoImagenPreview.src = url;
+            platoImagenPreview.classList.remove("hidden");
+        } else {
+            platoImagenPreview.removeAttribute("src");
+            platoImagenPreview.classList.add("hidden");
+        }
+    };
+
+    const setStatusImagenPlato = (texto) => {
+        if (platoImagenStatus) platoImagenStatus.textContent = texto || "";
+    };
+
+    const bloquearGuardadoPlato = (bloquear) => {
+        subiendoImagenPlato = !!bloquear;
+        if (btnGuardarPlato) btnGuardarPlato.disabled = !!bloquear;
+    };
 
     // El bloque de Platos solo se renderiza en la pestaña de catálogo (no en la de mesas).
     if (modalPlato && formPlato) {
@@ -1344,6 +1568,10 @@ document.addEventListener("DOMContentLoaded", () => {
             if (platoCategoriaSelect) platoCategoriaSelect.value = "";
             if (platoNumeroCartaInput) platoNumeroCartaInput.value = "";
             if (platoDescripcionInput) platoDescripcionInput.value = "";
+            if (platoVisibleCartaInput) platoVisibleCartaInput.checked = true;
+            pintarPreviewPlato("");
+            setStatusImagenPlato("");
+            if (platoImagenFileInput) platoImagenFileInput.value = "";
             modalPlato.classList.remove("hidden");
         });
 
@@ -1356,8 +1584,49 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (platoCategoriaSelect) platoCategoriaSelect.value = btn.dataset.categoria || "";
                 if (platoNumeroCartaInput) platoNumeroCartaInput.value = btn.dataset.numero || "";
                 if (platoDescripcionInput) platoDescripcionInput.value = btn.dataset.descripcion || "";
+                if (platoVisibleCartaInput) platoVisibleCartaInput.checked = btn.dataset.visibleEnCarta !== "false";
+                pintarPreviewPlato(btn.dataset.imagenUrl || "");
+                setStatusImagenPlato("");
+                if (platoImagenFileInput) platoImagenFileInput.value = "";
                 modalPlato.classList.remove("hidden");
             });
+        });
+
+        if (btnQuitarImagenPlato) btnQuitarImagenPlato.addEventListener("click", () => {
+            pintarPreviewPlato("");
+            setStatusImagenPlato("Foto quitada (se guarda al enviar).");
+            if (platoImagenFileInput) platoImagenFileInput.value = "";
+        });
+
+        if (platoImagenFileInput) platoImagenFileInput.addEventListener("change", async () => {
+            const file = platoImagenFileInput.files && platoImagenFileInput.files[0];
+            if (!file) return;
+            if (!/^image\//.test(file.type || "")) {
+                setStatusImagenPlato("Selecciona un archivo de imagen válido.");
+                platoImagenFileInput.value = "";
+                return;
+            }
+
+            bloquearGuardadoPlato(true);
+            setStatusImagenPlato("Comprimiendo y subiendo foto...");
+            try {
+                const url = await subirImagenComprimida(
+                    "{% url 'Menu:tenant_subir_imagen_plato' restaurante.slug %}",
+                    file,
+                    "plato_id",
+                    platoIdInput ? platoIdInput.value : ""
+                );
+                pintarPreviewPlato(url);
+                setStatusImagenPlato("Foto lista.");
+                if (window.showToast) window.showToast("Foto del plato subida.", "success");
+            } catch (err) {
+                setStatusImagenPlato(err.message || "No se pudo subir la foto.");
+                if (window.showToast) {
+                    window.showToast(err.message || "No se pudo subir la foto.", "error");
+                }
+            } finally {
+                bloquearGuardadoPlato(false);
+            }
         });
 
         const btnCerrarModalPlato = document.getElementById("cerrar-modal-plato");
@@ -1368,7 +1637,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
         formPlato.addEventListener("submit", (e) => {
             e.preventDefault();
+            if (subiendoImagenPlato) {
+                if (window.showToast) {
+                    window.showToast("Espera a que termine la subida de la foto.", "warning");
+                }
+                return;
+            }
             const formData = new FormData(formPlato);
+            formData.set("visible_en_carta", platoVisibleCartaInput && platoVisibleCartaInput.checked ? "true" : "false");
             fetch(formPlato.action, {
                 method: "POST",
                 body: formData,
@@ -1426,11 +1702,94 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
     });
+
+    // Publicar / ocultar plato en la carta pública en caliente, sin recargar.
+    document.querySelectorAll(".btn-toggle-plato-carta").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const platoId = btn.dataset.id;
+            btn.disabled = true;
+            try {
+                const resp = await fetch("{% url 'Menu:tenant_toggle_plato_visible_carta' restaurante.slug %}", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                    body: JSON.stringify({ id: platoId })
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok || !data.success) {
+                    throw new Error(data.message || "No se pudo actualizar la visibilidad del plato.");
+                }
+
+                const visible = !!data.visible_en_carta;
+                btn.dataset.visibleEnCarta = visible ? "true" : "false";
+                btn.classList.remove("bg-emerald-50", "hover:bg-emerald-100", "text-emerald-700", "bg-slate-50", "hover:bg-slate-200", "text-slate-500");
+                btn.classList.add(...(visible
+                    ? ["bg-emerald-50", "hover:bg-emerald-100", "text-emerald-700"]
+                    : ["bg-slate-50", "hover:bg-slate-200", "text-slate-500"]));
+                const label = btn.querySelector(".carta-label");
+                if (label) label.textContent = visible ? "En Carta" : "Solo POS";
+
+                // El botón de editar lleva la misma visibilidad para poblar el modal.
+                const fila = document.getElementById(`fila-plato-${platoId}`);
+                if (fila) {
+                    const btnEditar = fila.querySelector(".btn-editar-plato");
+                    if (btnEditar) btnEditar.dataset.visibleEnCarta = visible ? "true" : "false";
+                }
+
+                if (window.showToast) {
+                    window.showToast(data.message || "Visibilidad del plato actualizada.", "success");
+                }
+            } catch (err) {
+                if (window.showToast) {
+                    window.showToast(err.message || "Error al actualizar la visibilidad.", "error");
+                }
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
     const modalMenu = document.getElementById("modal-menu");
     const formMenu = document.getElementById("form-menu");
     const listaPlatos = document.getElementById("lista-platos");
     const selectPlatoMenu = document.getElementById("menu-plato-seleccionar");
     const platosSeleccionadosMap = new Map();
+    const modalTituloMenu = document.getElementById("modal-menu-titulo");
+    const menuIdInput = document.getElementById("menu-id");
+    const menuNombreInput = document.getElementById("menu-nombre");
+    const menuPrecioInput = document.getElementById("menu-precio");
+    const menuDescripcionInput = document.getElementById("menu-descripcion");
+    const menuGrupoSelect = document.getElementById("menu-grupo");
+    const menuOrdenInput = document.getElementById("menu-orden");
+    const menuActivoInput = document.getElementById("menu-activo");
+    const menuVisibleCartaInput = document.getElementById("menu-visible-en-carta");
+    const menuImagenUrlInput = document.getElementById("menu-imagen-url");
+    const menuImagenFileInput = document.getElementById("menu-imagen-file");
+    const menuImagenPreview = document.getElementById("menu-imagen-preview");
+    const menuImagenStatus = document.getElementById("menu-imagen-status");
+    const btnQuitarImagenMenu = document.getElementById("btn-quitar-imagen-menu");
+    const btnGuardarMenu = document.getElementById("btn-guardar-menu");
+
+    let subiendoImagenMenu = false;
+
+    const pintarPreviewMenu = (url) => {
+        if (menuImagenUrlInput) menuImagenUrlInput.value = url || "";
+        if (!menuImagenPreview) return;
+        if (url) {
+            menuImagenPreview.src = url;
+            menuImagenPreview.classList.remove("hidden");
+        } else {
+            menuImagenPreview.removeAttribute("src");
+            menuImagenPreview.classList.add("hidden");
+        }
+    };
+
+    const setStatusImagenMenu = (texto) => {
+        if (menuImagenStatus) menuImagenStatus.textContent = texto || "";
+    };
+
+    const bloquearGuardadoMenu = (bloquear) => {
+        subiendoImagenMenu = !!bloquear;
+        if (btnGuardarMenu) btnGuardarMenu.disabled = !!bloquear;
+    };
 
     const actualizarListaPlatosCombo = () => {
         if (!listaPlatos || !formMenu) return;
@@ -1465,7 +1824,95 @@ document.addEventListener("DOMContentLoaded", () => {
             formMenu.reset();
             platosSeleccionadosMap.clear();
             actualizarListaPlatosCombo();
+            if (modalTituloMenu) modalTituloMenu.textContent = "Crear Menú Combo";
+            if (btnGuardarMenu) btnGuardarMenu.textContent = "Crear Menú";
+            if (menuIdInput) menuIdInput.value = "";
+            if (menuDescripcionInput) menuDescripcionInput.value = "";
+            if (menuGrupoSelect) menuGrupoSelect.value = "Platillos";
+            if (menuOrdenInput) menuOrdenInput.value = "0";
+            if (menuActivoInput) menuActivoInput.checked = true;
+            if (menuVisibleCartaInput) menuVisibleCartaInput.checked = true;
+            pintarPreviewMenu("");
+            setStatusImagenMenu("");
+            if (menuImagenFileInput) menuImagenFileInput.value = "";
             modalMenu.classList.remove("hidden");
+        });
+
+        // Editar un combo existente: precarga campos y sus platos desde el servidor.
+        document.querySelectorAll(".btn-editar-menu").forEach(btn => {
+            btn.addEventListener("click", async () => {
+                if (modalTituloMenu) modalTituloMenu.textContent = "Editar Menú Combo";
+                if (btnGuardarMenu) btnGuardarMenu.textContent = "Guardar Menú";
+                if (menuIdInput) menuIdInput.value = btn.dataset.id || "";
+                if (menuNombreInput) menuNombreInput.value = btn.dataset.nombre || "";
+                if (menuPrecioInput) menuPrecioInput.value = btn.dataset.precio || "";
+                if (menuDescripcionInput) menuDescripcionInput.value = btn.dataset.descripcion || "";
+                if (menuGrupoSelect) menuGrupoSelect.value = btn.dataset.grupo || "Platillos";
+                if (menuOrdenInput) menuOrdenInput.value = btn.dataset.orden || "0";
+                if (menuActivoInput) menuActivoInput.checked = btn.dataset.activo !== "false";
+                if (menuVisibleCartaInput) menuVisibleCartaInput.checked = btn.dataset.visibleEnCarta !== "false";
+                pintarPreviewMenu(btn.dataset.imagenUrl || "");
+                setStatusImagenMenu("");
+                if (menuImagenFileInput) menuImagenFileInput.value = "";
+
+                platosSeleccionadosMap.clear();
+                actualizarListaPlatosCombo();
+                modalMenu.classList.remove("hidden");
+
+                try {
+                    const resp = await fetch(`{% url 'Menu:tenant_detalles_menu' restaurante.slug 0 %}`.replace("/0/", `/${btn.dataset.id}/`));
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || !data.success) {
+                        throw new Error(data.message || "No se pudo cargar el detalle del combo.");
+                    }
+                    platosSeleccionadosMap.clear();
+                    (data.platos || []).forEach(plato => {
+                        platosSeleccionadosMap.set(String(plato.id), `${plato.nombre} ($${plato.precio})`);
+                    });
+                    actualizarListaPlatosCombo();
+                } catch (err) {
+                    if (window.showToast) {
+                        window.showToast(err.message || "No se pudo cargar el combo.", "error");
+                    }
+                }
+            });
+        });
+
+        if (btnQuitarImagenMenu) btnQuitarImagenMenu.addEventListener("click", () => {
+            pintarPreviewMenu("");
+            setStatusImagenMenu("Foto quitada (se guarda al enviar).");
+            if (menuImagenFileInput) menuImagenFileInput.value = "";
+        });
+
+        if (menuImagenFileInput) menuImagenFileInput.addEventListener("change", async () => {
+            const file = menuImagenFileInput.files && menuImagenFileInput.files[0];
+            if (!file) return;
+            if (!/^image\//.test(file.type || "")) {
+                setStatusImagenMenu("Selecciona un archivo de imagen válido.");
+                menuImagenFileInput.value = "";
+                return;
+            }
+
+            bloquearGuardadoMenu(true);
+            setStatusImagenMenu("Comprimiendo y subiendo foto...");
+            try {
+                const url = await subirImagenComprimida(
+                    "{% url 'Menu:tenant_subir_imagen_menu' restaurante.slug %}",
+                    file,
+                    "menu_id",
+                    menuIdInput ? menuIdInput.value : ""
+                );
+                pintarPreviewMenu(url);
+                setStatusImagenMenu("Foto lista.");
+                if (window.showToast) window.showToast("Foto del combo subida.", "success");
+            } catch (err) {
+                setStatusImagenMenu(err.message || "No se pudo subir la foto.");
+                if (window.showToast) {
+                    window.showToast(err.message || "No se pudo subir la foto.", "error");
+                }
+            } finally {
+                bloquearGuardadoMenu(false);
+            }
         });
 
         const btnCerrarModalMenu = document.getElementById("cerrar-modal-menu");
@@ -1486,11 +1933,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
         formMenu.addEventListener("submit", (e) => {
             e.preventDefault();
+            if (subiendoImagenMenu) {
+                if (window.showToast) {
+                    window.showToast("Espera a que termine la subida de la foto.", "warning");
+                }
+                return;
+            }
             if (platosSeleccionadosMap.size === 0) {
                 alert("Debes agregar al menos un plato al combo.");
                 return;
             }
             const formData = new FormData(formMenu);
+            formData.set("activo", menuActivoInput && menuActivoInput.checked ? "true" : "false");
+            formData.set("visible_en_carta", menuVisibleCartaInput && menuVisibleCartaInput.checked ? "true" : "false");
             fetch(formMenu.action, {
                 method: "POST",
                 body: formData,

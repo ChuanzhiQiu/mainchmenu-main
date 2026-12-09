@@ -24,6 +24,16 @@ PROMO_CHOICES = [
 ]
 
 
+# ==============================================================================
+# SECCIONES DE LA CARTA PÚBLICA (agrupación de cara al cliente)
+# ==============================================================================
+GRUPO_CARTA_CHOICES = [
+    ("Colaciones y Extras", "Colaciones y Extras"),
+    ("Platillos", "Platillos"),
+    ("Otros", "Otros"),
+]
+
+
 def _validar_promocion_canal(precio, tipo_promocion, valor_promocion):
     """
     Normaliza y valida la promoción de un price tier de canal.
@@ -291,6 +301,18 @@ class Plato(models.Model):
         verbose_name="Activo en Carta",
         help_text="Si está desactivado, se oculta del POS pero conserva su historial de ventas."
     )
+    visible_en_carta = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Visible en Carta Pública",
+        help_text="Si está desactivado, no se publica en la carta web (insumos, extras de POS o platos de temporada)."
+    )
+    imagen_url = models.URLField(
+        max_length=500,
+        blank=True,
+        default="",
+        verbose_name="URL de Imagen"
+    )
 
     objects = TenantManager()
     all_objects = models.Manager()
@@ -446,6 +468,31 @@ class Menu(models.Model):
         default="",
         verbose_name="Descripción",
         help_text="Detalle del combo (porciones y contenido)."
+    )
+    activo = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Activo",
+        help_text="Si está desactivado, se oculta del POS pero conserva su historial de ventas."
+    )
+    visible_en_carta = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="Visible en Carta Pública",
+        help_text="Si está desactivado, no se publica en la carta web (promociones internas o de temporada)."
+    )
+    grupo = models.CharField(
+        max_length=40,
+        choices=GRUPO_CARTA_CHOICES,
+        default="Platillos",
+        verbose_name="Sección en Carta"
+    )
+    orden = models.PositiveIntegerField(default=0, verbose_name="Orden")
+    imagen_url = models.URLField(
+        max_length=500,
+        blank=True,
+        default="",
+        verbose_name="URL de Imagen"
     )
 
     objects = TenantManager()
@@ -2093,6 +2140,12 @@ class Categoria(models.Model):
     nombre = models.CharField(max_length=100, verbose_name="Nombre")
     orden = models.PositiveIntegerField(default=0, verbose_name="Orden")
     activo = models.BooleanField(default=True, verbose_name="Activo")
+    grupo = models.CharField(
+        max_length=40,
+        choices=GRUPO_CARTA_CHOICES,
+        default="Platillos",
+        verbose_name="Sección en Carta"
+    )
 
     objects = TenantManager()
     all_objects = models.Manager()
