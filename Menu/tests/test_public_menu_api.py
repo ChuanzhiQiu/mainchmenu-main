@@ -1,12 +1,12 @@
 """
-Tests de la Fase 1.2 / 1.3 — Carta pública agrupada, imágenes y webhook chatbot.
+Tests de la Fase 1.2 / 1.3 — Carta pública, imágenes y webhook chatbot.
 
 Cubren:
-1. `GET /api/public/menu/` : agrupación de colaciones numeradas (3.x, 7.x, 10.x),
-   precio vivo, foto viva, omisión cuando no hay variantes publicadas,
-   `(solo cerdo)` como tarjeta independiente, combos con detalle/foto,
-   ocultamiento de `grupos="Otros"` y `visible_en_carta=False`, 404 y aislamiento
-   multi-tenant.
+1. `GET /api/public/menu/` : emisión 1:1 de cada plato activo y visible
+   (incluidas TODAS las colaciones numeradas 3.x, 7.x, 10.x, sin agrupar), con
+   su propio precio, foto y número de carta, combos con detalle/foto,
+   ocultamiento de `grupos="Otros"` y `visible_en_carta=False`, exclusión de
+   archivados, 404 y aislamiento multi-tenant.
 2. `toggle_plato_visible_carta`: RBAC, validación de IDs y webhook.
 3. `guardar_plato` / `guardar_menu`: actualizaciones condicionales que preservan
    el estado previo cuando los campos no se envían.
@@ -71,43 +71,57 @@ class PublicMenuAPIBase(TestCase):
             restaurante=restaurante, nombre=f"Bebidas{sufijo}", grupo="Otros", orden=2,
         )
 
-        # Familia 3.1-3.3 (3 variantes activas) + 3.4 (solo cerdo, independiente).
+        # Colaciones numeradas 3.x: todas se publican 1:1 con su propio precio.
         for numero, nombre, valor in (
-            ("3.1", "Colación Carne Mongoliana (Vacuno)", 7000),
-            ("3.2", "Colación Carne Mongoliana (Pollo)", 6900),
-            ("3.3", "Colación Carne Mongoliana (Mixto)", 7500),
-            ("3.4", "Colación Carne Mongoliana (cerdo)", 6800),
+            ("3.1", "Colación Carne Mongoliana (Vacuno)", 4900),
+            ("3.2", "Colación Carne Mongoliana (Pollo)", 4900),
+            ("3.3", "Colación Carne Mongoliana (Mixto)", 4900),
+            ("3.4", "Colación Carne Mongoliana (solo cerdo)", 4500),
         ):
             Plato.objects.create(
                 restaurante=restaurante, nombre=f"{nombre}{sufijo}", valor=valor,
                 categoria=colaciones, numero_carta=numero,
             )
 
-        # Familia 7: 7.1 visible, 7.2 archivada, 7.3 oculta de la carta.
+        # Familia 7: 7.1 y 7.4 visibles, 7.2 archivada, 7.3 oculta de la carta.
         Plato.objects.create(
             restaurante=restaurante, nombre=f"Colación Chaumín Mongoliano (Vacuno){sufijo}",
-            valor=7200, categoria=colaciones, numero_carta="7.1",
+            valor=5200, categoria=colaciones, numero_carta="7.1",
             imagen_url="https://cdn.example.com/chaumin-vacuno.webp",
         )
         Plato.objects.create(
             restaurante=restaurante, nombre=f"Colación Chaumín Mongoliano (Pollo){sufijo}",
-            valor=7100, categoria=colaciones, numero_carta="7.2", activo=False,
+            valor=5200, categoria=colaciones, numero_carta="7.2", activo=False,
         )
         Plato.objects.create(
             restaurante=restaurante, nombre=f"Colación Chaumín Mongoliano (Mixto){sufijo}",
-            valor=7100, categoria=colaciones, numero_carta="7.3", visible_en_carta=False,
+            valor=5200, categoria=colaciones, numero_carta="7.3", visible_en_carta=False,
+        )
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Colación Chaumín Mongoliano (solo cerdo){sufijo}",
+            valor=4800, categoria=colaciones, numero_carta="7.4",
+            imagen_url="https://cdn.example.com/chaumin-cerdo.webp",
         )
 
-        # Familia 10: todas archivadas -> la tarjeta NO debe emitirse.
+        # Familia 10: 10.1 y 10.4 visibles, 10.2/10.3 archivadas.
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Colación Carne Mongoliana + Papas Fritas (Vacuno){sufijo}",
+            valor=6400, categoria=colaciones, numero_carta="10.1",
+            imagen_url="https://cdn.example.com/papas-vacuno.webp",
+        )
         for numero, nombre in (
-            ("10.1", "Colación Carne Mongoliana + Papas Fritas (Vacuno)"),
             ("10.2", "Colación Carne Mongoliana + Papas Fritas (Pollo)"),
             ("10.3", "Colación Carne Mongoliana + Papas Fritas (Mixto)"),
         ):
             Plato.objects.create(
-                restaurante=restaurante, nombre=f"{nombre}{sufijo}", valor=9000,
+                restaurante=restaurante, nombre=f"{nombre}{sufijo}", valor=6400,
                 categoria=colaciones, numero_carta=numero, activo=False,
             )
+        Plato.objects.create(
+            restaurante=restaurante,
+            nombre=f"Colación Carne Mongoliana + Papas Fritas (solo cerdo){sufijo}",
+            valor=6000, categoria=colaciones, numero_carta="10.4",
+        )
 
         # Genérico archivado con datos curados (fallback de descripción y foto).
         Plato.objects.create(
@@ -185,49 +199,92 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
             ["Colaciones y Extras", "Platillos"],
         )
 
-    def test_familia_3_agrupada_con_precio_vivo_y_variantes(self):
-        grupo = self._plato("3")
-        self.assertIsNotNone(grupo)
-        self.assertEqual(grupo["nombre"], "Colación Carne Mongoliana")
-        # precio vivo = mínimo de las variantes activas (6900 < 7000 < 7500).
-        self.assertEqual(grupo["precio"], 6900)
+    def test_cada_variante_emite_1_a_1_con_su_propio_precio_y_foto(self):
+        platos = self._seccion("Colaciones y Extras")["platos"]
+        numeros = [p["numero_carta"] for p in platos]
         self.assertEqual(
-            [v["numero_carta"] for v in grupo["variantes"]], ["3.1", "3.2", "3.3"]
+            numeros,
+            ["3.1", "3.2", "3.3", "3.4", "7.1", "7.4", "10.1", "10.4"],
         )
-        self.assertEqual(
-            [v["precio"] for v in grupo["variantes"]], [7000, 6900, 7500]
-        )
-        # Descripción y foto desde el genérico archivado.
-        self.assertIn("sin ají", grupo["descripcion"])
-        self.assertEqual(
-            grupo["imagen_url"], "https://cdn.example.com/mongoliana-generica.webp"
-        )
+        precios = {p["numero_carta"]: p["precio"] for p in platos}
+        self.assertEqual(precios["3.1"], 4900)
+        self.assertEqual(precios["3.2"], 4900)
+        self.assertEqual(precios["3.3"], 4900)
+        self.assertEqual(precios["3.4"], 4500)
+        self.assertEqual(precios["7.1"], 5200)
+        self.assertEqual(precios["7.4"], 4800)
+        self.assertEqual(precios["10.1"], 6400)
+        self.assertEqual(precios["10.4"], 6000)
 
-    def test_solo_cerdo_34_no_se_colapsa_y_va_despues_del_grupo(self):
-        solo_cerdo = self._plato("3.4")
-        self.assertIsNotNone(solo_cerdo)
-        self.assertEqual(solo_cerdo["nombre"], "Colación Carne Mongoliana (cerdo)")
-        self.assertNotIn("variantes", solo_cerdo)
-        numeros = [p["numero_carta"] for p in self._seccion("Colaciones y Extras")["platos"]]
-        self.assertLess(numeros.index("3"), numeros.index("3.4"))
-        self.assertNotIn("3.1", numeros)
+    def test_ninguna_ficha_agrupada_con_variantes(self):
+        for seccion in self.payload["secciones"]:
+            for plato in seccion["platos"]:
+                self.assertNotIn("variantes", plato)
+                self.assertEqual(
+                    set(plato),
+                    {
+                        "id", "numero_carta", "nombre", "precio", "categoria",
+                        "descripcion", "imagen_url",
+                    },
+                )
+
+    def test_ids_propios_por_variante(self):
+        ids = {
+            p["numero_carta"]: p["id"]
+            for s in self.payload["secciones"] for p in s["platos"]
+        }
+        reales = {
+            plato.numero_carta: plato.id
+            for plato in Plato.all_objects.filter(
+                restaurante=self.tenant,
+                numero_carta__in=["3.1", "3.2", "3.3", "3.4", "7.1", "7.4", "10.1", "10.4"],
+            )
+        }
+        for numero, plato_id in reales.items():
+            self.assertEqual(ids[numero], plato_id)
+        self.assertEqual(len(set(reales.values())), len(reales))
+
+    def test_imagen_url_independiente_por_variante(self):
+        self.assertEqual(
+            self._plato("7.1")["imagen_url"], "https://cdn.example.com/chaumin-vacuno.webp"
+        )
+        self.assertEqual(
+            self._plato("7.4")["imagen_url"], "https://cdn.example.com/chaumin-cerdo.webp"
+        )
+        self.assertEqual(self._plato("10.4")["imagen_url"], "")
+
+    def test_precio_de_una_variante_no_afecta_a_las_otras(self):
+        vacuno = Plato.all_objects.get(restaurante=self.tenant, numero_carta="3.1")
+        vacuno.valor = 5100
+        vacuno.save(update_fields=["valor"])
+
+        payload = self.client.get(self.url, {"slug": self.tenant.slug}).json()
+        precios = {
+            p["numero_carta"]: p["precio"]
+            for s in payload["secciones"] for p in s["platos"]
+        }
+        self.assertEqual(precios["3.1"], 5100)
+        self.assertEqual(precios["3.2"], 4900)
+        self.assertEqual(precios["3.3"], 4900)
+        self.assertEqual(precios["3.4"], 4500)
+
+    def test_ocultar_una_variante_oculta_solo_esa(self):
+        pollo = Plato.all_objects.get(restaurante=self.tenant, numero_carta="3.2")
+        pollo.visible_en_carta = False
+        pollo.save(update_fields=["visible_en_carta"])
+
+        payload = self.client.get(self.url, {"slug": self.tenant.slug}).json()
+        numeros = [p["numero_carta"] for s in payload["secciones"] for p in s["platos"]]
         self.assertNotIn("3.2", numeros)
+        for numero in ("3.1", "3.3", "3.4", "7.1", "7.4", "10.1", "10.4"):
+            self.assertIn(numero, numeros)
 
-    def test_familia_7_usa_foto_de_la_primera_variante_visible(self):
-        grupo = self._plato("7")
-        self.assertIsNotNone(grupo)
-        self.assertEqual(grupo["nombre"], "Colación Chaumín Mongoliano")
-        self.assertEqual(grupo["precio"], 7200)
-        # Solo 7.1 está activa y visible -> una sola variante.
-        self.assertEqual([v["numero_carta"] for v in grupo["variantes"]], ["7.1"])
-        self.assertEqual(grupo["imagen_url"], "https://cdn.example.com/chaumin-vacuno.webp")
-
-    def test_familia_10_omitida_si_no_hay_variantes_publicadas(self):
-        self.assertIsNone(self._plato("10"))
+    def test_archivados_no_aparecen_y_visibles_ausentes_tampoco(self):
         numeros = [p["numero_carta"] for s in self.payload["secciones"] for p in s["platos"]]
-        self.assertNotIn("10.1", numeros)
-        self.assertNotIn("10.2", numeros)
-        self.assertNotIn("10.3", numeros)
+        for archivado in ("7.2", "10.2", "10.3"):
+            self.assertNotIn(archivado, numeros)
+        self.assertNotIn("7.3", numeros)
+        self.assertNotIn("", numeros)
 
     def test_oculta_otros_visible_false_y_archivados(self):
         numeros = [p["numero_carta"] for s in self.payload["secciones"] for p in s["platos"]]
@@ -235,17 +292,12 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
         self.assertIn("1", numeros)
         self.assertNotIn("Bebida Lata", nombres)
         self.assertNotIn("Consomé de Pollo", nombres)
-        # El genérico archivado nunca se publica como plato propio: solo aporta
-        # descripción/foto a la tarjeta agrupada "Colación Carne Mongoliana".
+        # El genérico archivado nunca se publica como plato propio.
         generico = Plato.all_objects.get(
             restaurante=self.tenant, nombre="Colación Carne Mongoliana"
         )
         self.assertFalse(generico.activo)
-        platos_seccion = self._seccion("Colaciones y Extras")["platos"]
-        self.assertEqual(len([p for p in platos_seccion if p["nombre"] == "Colación Carne Mongoliana"]), 1)
-        self.assertIn("variantes", next(
-            p for p in platos_seccion if p["nombre"] == "Colación Carne Mongoliana"
-        ))
+        self.assertNotIn("Colación Carne Mongoliana", nombres)
         categorias = [
             c["nombre"] for s in self.payload["secciones"] for c in s["categorias"]
         ]

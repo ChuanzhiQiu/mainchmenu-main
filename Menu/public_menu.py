@@ -3,9 +3,9 @@ Carta Pública + Integraciones Serverless (Fase 1.2 / 1.3 — Backend).
 
 Este módulo concentra la lógica que NO necesita request:
 
-1. `build_public_menu_payload`: arma el JSON agrupado por sección que consume la
-   carta web / chatbot, resolviendo las colaciones numeradas (3.x, 7.x, 10.x)
-   como una sola tarjeta con variantes y precio vivo desde el POS.
+1. `build_public_menu_payload`: arma el JSON por sección que consume la carta web
+   / chatbot. Cada plato activo y visible se publica 1:1 (incluidas las
+   colaciones numeradas 3.x, 7.x, 10.x), con su propio precio, foto y número.
 2. `upload_image_to_supabase_storage`: sube fotos a Supabase Storage usando
    exclusivamente la librería estándar (`urllib.request`), para no engordar el
    bundle de Vercel (`maxLambdaSize: 15mb`).
@@ -40,69 +40,13 @@ MAX_IMAGE_BYTES = 2 * 1024 * 1024
 # Bucket por defecto en Supabase Storage.
 DEFAULT_STORAGE_BUCKET = "menu-images"
 
-# ------------------------------------------------------------------------------
-# Colaciones numeradas: las 3 proteínas se agrupan en una tarjeta con variantes.
-# ------------------------------------------------------------------------------
-FAMILIAS_MONGOLIANA = (
-    {
-        "numero": "3",
-        "variantes": ("3.1", "3.2", "3.3"),
-        "nombre": "Colación Carne Mongoliana",
-        "descripcion": (
-            "Carne salteada con cebollín y zanahoria (vacuno, pollo o mixto), "
-            "sin ají (ají opcional solo a pedido), c/ arroz chaufán"
-        ),
-        # Fila genérica archivada por 0031, fuente de la foto/descripción curada.
-        "generico": "Colación Carne Mongoliana",
-    },
-    {
-        "numero": "7",
-        "variantes": ("7.1", "7.2", "7.3"),
-        "nombre": "Colación Chaumín Mongoliano",
-        "descripcion": (
-            "Carne mongoliana con zanahoria, cebollín y fideos sazonados con soya "
-            "(sin arroz)"
-        ),
-        "generico": "Colación Chaumín Mongoliano",
-    },
-    {
-        "numero": "10",
-        "variantes": ("10.1", "10.2", "10.3"),
-        "nombre": "Colación Carne Mongoliana + Papas Fritas",
-        "descripcion": (
-            "Carne mongoliana con zanahoria, cebollín y sazonado con soya, más "
-            "porción de papas fritas"
-        ),
-        "generico": "Colación Carne Mongoliana + Papas Fritas",
-    },
-)
-_FAMILIA_POR_VARIANTE = {
-    variante: familia
-    for familia in FAMILIAS_MONGOLIANA
-    for variante in familia["variantes"]
-}
-
-
-def _plato_sort_key(plato):
-    """
-    Ordena platos por N° de carta numérico y, en su defecto, por nombre natural.
-
-    Espejo exacto de `Menu.views._plato_sort_key` (importar desde `views` sería
-    circular: `views` importa este módulo).
-    """
-    code = (plato.numero_carta or "").strip()
-    name_parts = [
-        int(token) if token.isdigit() else token.lower()
-        for token in re.split(r"(\d+)", plato.nombre or "")
-    ]
-    if code:
-        num_parts = tuple(int(n) for n in re.findall(r"\d+", code))
-        return (0, num_parts, code.lower(), name_parts)
-    return (1, (), "", name_parts)
-
 
 def _clave_orden(numero_carta, nombre):
-    """`_plato_sort_key` para datos ya serializados (dicts, no instancias)."""
+    """
+    Clave de orden por N° de carta numérico y, en su defecto, por nombre natural.
+
+    Espejo exacto de `_plato_sort_key` para datos ya serializados (dicts).
+    """
     code = (numero_carta or "").strip()
     name_parts = [
         int(token) if token.isdigit() else token.lower()
@@ -113,8 +57,17 @@ def _clave_orden(numero_carta, nombre):
     return (1, (), "", name_parts)
 
 
+def _plato_sort_key(plato):
+    """Ordena platos por N° de carta numérico y, en su defecto, por nombre natural.
+
+    Espejo exacto de `Menu.views._plato_sort_key` (importar desde `views` sería
+    circular: `views` importa este módulo).
+    """
+    return _clave_orden(plato.numero_carta, plato.nombre)
+
+
 def _serializar_plato(plato):
-    """Ficha pública mínima de un plato estándar (sin variantes agrupadas)."""
+    """Ficha pública de un plato: siempre 1:1, sin agrupaciones."""
     return {
         "id": plato.id,
         "numero_carta": plato.numero_carta or "",
@@ -126,46 +79,12 @@ def _serializar_plato(plato):
     }
 
 
-def _serializar_grupo(familia, variantes, generico):
-    """Tarjeta agrupada de colación: precio vivo (mínimo) y foto de la 1ª variante."""
-    precio = int(min(variante.valor for variante in variantes))
-
-    descripcion = (generico.descripcion or "").strip() if generico else ""
-    if not descripcion:
-        descripcion = familia["descripcion"]
-
-    imagen_url = next(
-        (v.imagen_url for v in variantes if (v.imagen_url or "").strip()), ""
-    )
-    if not imagen_url and generico is not None:
-        imagen_url = generico.imagen_url or ""
-
-    return {
-        "id": variantes[0].id,
-        "numero_carta": familia["numero"],
-        "nombre": familia["nombre"],
-        "precio": precio,
-        "categoria": variantes[0].categoria.nombre if variantes[0].categoria_id else "",
-        "descripcion": descripcion,
-        "imagen_url": imagen_url or "",
-        "variantes": [
-            {
-                "id": variante.id,
-                "numero_carta": variante.numero_carta,
-                "nombre": variante.nombre,
-                "precio": int(variante.valor),
-            }
-            for variante in variantes
-        ],
-    }
-
-
-def _platos_por_categoria(restaurante, categorias_ids, genericos):
+def _platos_por_categoria(restaurante, categorias_ids):
     """
-    Devuelve `{categoria_id: [ficha_plato, ...]}` con las colaciones numeradas
-    colapsadas en una sola tarjeta por familia.
+    Devuelve `{categoria_id: [ficha_plato, ...]}` con TODOS los platos activos y
+    visibles de la carta, cada uno con su propia ficha (sin agrupar variantes).
 
-    Si NO hay variantes activas+visibles de una familia, la tarjeta se omite.
+    Los platos archivados (`activo=False`) quedan excluidos por el filtro.
     """
     platos = list(
         Plato.objects.filter(
@@ -179,25 +98,13 @@ def _platos_por_categoria(restaurante, categorias_ids, genericos):
     )
 
     por_categoria = {}
-    vistos = set()
     for plato in platos:
-        numero = (plato.numero_carta or "").strip()
-        familia = _FAMILIA_POR_VARIANTE.get(numero)
-        if familia is not None:
-            # La familia se emite una sola vez, en la posición de su 1ª variante.
-            if familia["numero"] in vistos:
-                continue
-            vistos.add(familia["numero"])
-            variantes = [p for p in platos if (p.numero_carta or "").strip() in familia["variantes"]]
-            por_categoria.setdefault(plato.categoria_id, []).append(
-                _serializar_grupo(familia, variantes, genericos.get(familia["generico"]))
-            )
-            continue
         por_categoria.setdefault(plato.categoria_id, []).append(_serializar_plato(plato))
 
-    for fichas in por_categoria.values():
-        # Reordena respetando el orden natural de carta dentro de la categoría.
-        fichas.sort(key=lambda ficha: _clave_orden(ficha["numero_carta"], ficha["nombre"]))
+    for platos_categoria in por_categoria.values():
+        platos_categoria.sort(
+            key=lambda ficha: _clave_orden(ficha["numero_carta"], ficha["nombre"])
+        )
     return por_categoria
 
 
@@ -210,16 +117,7 @@ def build_public_menu_payload(restaurante) -> dict:
     )
     categorias_ids = [categoria.id for categoria in categorias]
 
-    # Filas genéricas archivadas (0031): solo aportan descripción/foto curada.
-    genericos = {
-        plato.nombre: plato
-        for plato in Plato.objects.filter(
-            restaurante=restaurante,
-            nombre__in=[familia["generico"] for familia in FAMILIAS_MONGOLIANA],
-        )
-    }
-
-    platos_por_categoria = _platos_por_categoria(restaurante, categorias_ids, genericos)
+    platos_por_categoria = _platos_por_categoria(restaurante, categorias_ids)
 
     combos_por_grupo = {}
     for combo in (
