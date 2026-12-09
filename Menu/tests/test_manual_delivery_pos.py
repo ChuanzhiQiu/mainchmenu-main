@@ -769,6 +769,91 @@ class CrudTemplatePriceTiersTests(ManualDeliveryBaseTestCase):
         self.assertNotContains(resp, 'data-entity="plato"')
         self.assertNotContains(resp, 'id="modal-price-tiers"')
 
+    # -------------------------------------- layout del modal (sin recorte visual)
+
+    def _bloque_modal_tiers(self, html):
+        """Devuelve el HTML comprendido entre `#modal-price-tiers` y el cierre del contenedor."""
+        inicio = html.index('id="modal-price-tiers"')
+        fin = html.index("MODAL CREAR / EDITAR PLATO", inicio)
+        return html[inicio:fin]
+
+    def test_modal_tiers_tabla_scrollea_en_horizontal(self):
+        """Regresion: la tabla de 7 columnas se recortaba y ocultaba el boton Guardar."""
+        html = self._get_crud().content.decode("utf-8")
+        bloque = self._bloque_modal_tiers(html)
+
+        # El wrapper de la tabla es el div inmediatamente anterior al <table>.
+        antes_de_tabla = bloque[:bloque.index("<table")]
+        wrapper = antes_de_tabla[antes_de_tabla.rindex("<div"):]
+
+        self.assertIn("overflow-x-auto", wrapper, "El wrapper de la tabla debe scrollear, no recortar")
+        self.assertNotIn("overflow-hidden", wrapper)
+
+    def test_modal_tiers_no_esta_limitado_a_max_w_2xl(self):
+        html = self._get_crud().content.decode("utf-8")
+        bloque = self._bloque_modal_tiers(html)
+        primera_linea = bloque[:bloque.index("<!-- Cabecera")]
+
+        self.assertNotIn("max-w-2xl", primera_linea)
+        self.assertIn("max-w-7xl", primera_linea)
+        self.assertIn('style="max-width: 66rem;"', primera_linea)
+
+    def test_modal_tiers_sku_usa_ancho_compilado(self):
+        """`w-32` no existe en app.v2.min.css: el input se desbordaba con su ancho intrinseco."""
+        html = self._get_crud().content.decode("utf-8")
+        self.assertNotIn("w-32", html)
+        self.assertIn("tier-sku-", html)
+
+    def test_boton_guardar_todos_tiers_se_renderiza(self):
+        html = self._get_crud().content.decode("utf-8")
+        self.assertIn('id="btn-guardar-todos-tiers"', html)
+
+        # Copia del footer: ancla + cierre del contenedor de botones.
+        footer = html[html.index('id="btn-cerrar-tiers-footer"'):]
+        footer = footer[:footer.index("<!-- ==================== MODAL CREAR")]
+        self.assertIn('id="btn-guardar-todos-tiers"', footer)
+        self.assertIn("Guardar todos", footer)
+
+    def test_boton_guardar_todos_tiers_omitido_sin_modulo_delivery(self):
+        self.tenant.modulo_delivery = False
+        self.tenant.save(update_fields=["modulo_delivery"])
+
+        resp = self._get_crud()
+        self.assertNotContains(resp, 'id="btn-guardar-todos-tiers"')
+        self.assertNotContains(resp, 'id="btn-cerrar-tiers-footer"')
+
+    def test_utilidades_tailwind_del_modal_estan_compiladas(self):
+        """Cada clase de layout usada en el modal debe existir en el CSS compilado."""
+        css_path = Path(__file__).resolve().parents[1] / "static" / "Menu" / "css" / "app.v2.min.css"
+        css = css_path.read_text(encoding="utf-8")
+
+        html = self._get_crud().content.decode("utf-8")
+        bloque = self._bloque_modal_tiers(html)
+
+        requeridas = [
+            "max-w-7xl", "overflow-x-auto", "whitespace-nowrap", "justify-end",
+            "items-center", "gap-2", "gap-1", "px-4", "py-2", "px-2", "py-3",
+            "rounded-xl", "font-bold", "text-xs", "transition", "inline-flex",
+            "shadow-sm", "border-collapse",
+        ]
+        for clase in requeridas:
+            with self.subTest(clase=clase):
+                self.assertIn(clase, bloque, f"La clase {clase} no se usa en el modal renderizado")
+                self.assertIn(f".{clase}", css, f"La clase {clase} no esta compilada en app.v2.min.css")
+
+        # Utilidades con caracteres escapados por Tailwind: hover:, slash, brackets.
+        escapadas = {
+            "hover:bg-emerald-700": ".hover\\:bg-emerald-700:",
+            "bg-slate-100/70": ".bg-slate-100\\/70{",
+            "max-h-[90vh]": ".max-h-\\[90vh\\]{",
+        }
+        for clase, selector in escapadas.items():
+            with self.subTest(clase=clase):
+                self.assertIn(clase, bloque, f"La clase {clase} no se usa en el modal renderizado")
+                self.assertIn(
+                    selector, css, f"La clase {clase} no esta compilada en app.v2.min.css"
+                )
+
 
 class PlantillasSinEfectosCostososTests(TestCase):
     """Higiene visual: cero backdrop-blur y cero animate-pulse en las plantillas de Fase 3."""
@@ -919,6 +1004,8 @@ class CrudTemplateModulosApagadosTests(ManualDeliveryBaseTestCase):
         if delivery and tab != "mesas":
             if "id=\"btn-cerrar-tiers\"" in self.html_actual:
                 requeridos.append("btn-cerrar-tiers")
+            if "id=\"btn-guardar-todos-tiers\"" in self.html_actual:
+                requeridos.append("btn-guardar-todos-tiers")
         if salones and tab == "mesas":
             for _id in ("btn-crear-salon", "btn-crear-mesa", "cerrar-modal-salon", "cerrar-modal-mesa"):
                 if f'id="{_id}"' in self.html_actual:
@@ -981,6 +1068,7 @@ class CrudTemplateModulosApagadosTests(ManualDeliveryBaseTestCase):
         self.assertIn("btn-crear-menu", resultado["attached"])
         self.assertIn("btn-cerrar-receta", resultado["attached"])
         self.assertNotIn("btn-cerrar-tiers", resultado["attached"])
+        self.assertNotIn("btn-guardar-todos-tiers", resultado["attached"])
 
     def test_crud_con_delivery_sin_inventario_no_rompe_el_js(self):
         self._configurar_modulos(delivery=True, inventario=False, salones=True)
@@ -990,6 +1078,7 @@ class CrudTemplateModulosApagadosTests(ManualDeliveryBaseTestCase):
         self.assertIn("btn-crear-plato", resultado["attached"])
         self.assertIn("btn-crear-menu", resultado["attached"])
         self.assertIn("btn-cerrar-tiers", resultado["attached"])
+        self.assertIn("btn-guardar-todos-tiers", resultado["attached"])
         self.assertNotIn("btn-cerrar-receta", resultado["attached"])
 
     def test_crud_todos_los_modulos_opcionales_apagados(self):
@@ -1005,7 +1094,8 @@ class CrudTemplateModulosApagadosTests(ManualDeliveryBaseTestCase):
 
         resultado = self._ejecutar_domcontentloaded(tab=None)
 
-        for _id in ("btn-crear-plato", "btn-crear-menu", "btn-cerrar-receta", "btn-cerrar-tiers"):
+        for _id in ("btn-crear-plato", "btn-crear-menu", "btn-cerrar-receta", "btn-cerrar-tiers",
+                    "btn-guardar-todos-tiers"):
             self.assertIn(_id, resultado["attached"])
 
     def test_crud_todos_los_modulos_encendidos_pestana_mesas(self):

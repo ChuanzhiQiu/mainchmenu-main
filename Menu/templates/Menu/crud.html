@@ -464,7 +464,7 @@
 {% if modulos.delivery %}
 <!-- ==================== MODAL PRECIOS DELIVERY & SKUS (PRICE TIERS) ==================== -->
 <div id="modal-price-tiers" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 hidden">
-    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-slate-100 overflow-hidden flex flex-col max-h-[90vh]">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-7xl w-full mx-4 border border-slate-100 overflow-hidden flex flex-col max-h-[90vh]" style="max-width: 66rem;">
         <!-- Cabecera Modal -->
         <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
             <div class="flex items-center gap-2.5">
@@ -494,17 +494,17 @@
             </div>
 
             <!-- Tabla de Tiers por Canal -->
-            <div class="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+            <div class="border border-slate-200 rounded-xl overflow-x-auto shadow-sm">
                 <table class="w-full text-left border-collapse text-xs">
                     <thead>
                         <tr class="bg-slate-100/70 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider">
-                            <th class="py-3 px-3">Canal</th>
-                            <th class="py-3 px-3">Precio</th>
-                            <th class="py-3 px-3">Promoción</th>
-                            <th class="py-3 px-3">Valor promo</th>
-                            <th class="py-3 px-3">SKU Externo</th>
-                            <th class="py-3 px-3 text-center">Disponible</th>
-                            <th class="py-3 px-3 text-right">Acción</th>
+                            <th class="py-3 px-2 whitespace-nowrap">Canal</th>
+                            <th class="py-3 px-2 whitespace-nowrap">Precio</th>
+                            <th class="py-3 px-2 whitespace-nowrap">Promoción</th>
+                            <th class="py-3 px-2 whitespace-nowrap">Valor promo</th>
+                            <th class="py-3 px-2 whitespace-nowrap">SKU Externo</th>
+                            <th class="py-3 px-2 text-center whitespace-nowrap">Disponible</th>
+                            <th class="py-3 px-2 text-right whitespace-nowrap">Acción</th>
                         </tr>
                     </thead>
                     <tbody id="tiers-items-tbody" class="divide-y divide-slate-100 font-medium">
@@ -521,9 +521,13 @@
             </div>
         </div>
 
-        <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+        <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
             <button type="button" id="btn-cerrar-tiers-footer" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs rounded-xl transition">
                 Cerrar Ventana
+            </button>
+            <button type="button" id="btn-guardar-todos-tiers" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition inline-flex items-center gap-1.5">
+                <i data-lucide="save" class="w-3.5 h-3.5"></i>
+                <span>Guardar todos</span>
             </button>
         </div>
     </div>
@@ -1108,45 +1112,46 @@ document.addEventListener("DOMContentLoaded", () => {
                         ? "" : formatPrecioTier(t.valor_promocion);
 
                     tr.innerHTML = `
-                        <td class="py-2.5 px-3">
-                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold ${badgeClass}">
+                        <td class="py-2 px-2">
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold whitespace-nowrap ${badgeClass}">
                                 ${escHtmlTier(t.canal_nombre || t.canal)}
                             </span>
                         </td>
-                        <td class="py-2.5 px-3">
-                            <div class="flex items-center gap-1">
+                        <td class="py-2 px-2">
+                            <div class="flex items-center gap-1 whitespace-nowrap">
                                 <span class="text-slate-400 font-bold">$</span>
                                 <input type="number" min="1" step="any" value="${formatPrecioTier(t.precio)}"
                                        id="tier-precio-${escHtmlTier(t.canal)}"
-                                       class="w-24 px-2.5 py-1 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500">
+                                       class="w-24 px-2 py-1 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:ring-2 focus:ring-emerald-500">
                             </div>
                         </td>
-                        <td class="py-2.5 px-3">
+                        <td class="py-2 px-2">
                             <select id="tier-promo-${escHtmlTier(t.canal)}"
                                     class="w-36 px-2 py-1 border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 bg-white focus:ring-2 focus:ring-emerald-500">
                                 ${opcionesPromo}
                             </select>
                         </td>
-                        <td class="py-2.5 px-3">
+                        <td class="py-2 px-2">
                             <input type="number" min="0" step="any" value="${valorPromo}"
                                    id="tier-valor-promo-${escHtmlTier(t.canal)}"
                                    placeholder="${esPct ? '% (ej. 20)' : (esFijo ? '$ promo' : '')}"
                                    ${(esPct || esFijo) ? '' : 'disabled'}
-                                   class="w-24 px-2.5 py-1 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:ring-2 focus:ring-emerald-500">
+                                   class="w-24 px-2 py-1 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:ring-2 focus:ring-emerald-500">
                         </td>
-                        <td class="py-2.5 px-3">
+                        <td class="py-2 px-2">
                             <input type="text" value="${escHtmlTier(t.sku_externo || '')}"
                                    id="tier-sku-${escHtmlTier(t.canal)}"
                                    placeholder="SKU app"
-                                   class="w-32 px-2 py-1 font-mono text-xs border border-slate-300 rounded-lg text-slate-800 focus:ring-2 focus:ring-emerald-500">
+                                   class="px-2 py-1 font-mono text-xs border border-slate-300 rounded-lg text-slate-800 focus:ring-2 focus:ring-emerald-500"
+                                   style="width: 7.5rem;">
                         </td>
-                        <td class="py-2.5 px-3 text-center">
+                        <td class="py-2 px-2 text-center">
                             <input type="checkbox" id="tier-disp-${escHtmlTier(t.canal)}" ${t.disponible ? 'checked' : ''}
                                    class="w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500">
                         </td>
-                        <td class="py-2.5 px-3 text-right">
+                        <td class="py-2 px-2 text-right">
                             <button type="button"
-                                    class="btn-guardar-tier inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-sm transition"
+                                    class="btn-guardar-tier inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-sm transition whitespace-nowrap"
                                     data-canal="${escHtmlTier(t.canal)}">
                                 <i data-lucide="check" class="w-3.5 h-3.5"></i>
                                 <span>Guardar</span>
@@ -1182,30 +1187,46 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!(esPct || esFijo)) input.value = "";
         });
 
-        tiersTbody.addEventListener("click", (e) => {
-            const btn = e.target.closest(".btn-guardar-tier");
-            if (!btn || !tiersActuales.id) return;
-
-            const canal = btn.dataset.canal;
-            const precio = document.getElementById(`tier-precio-${canal}`).value;
-            const sku_externo = document.getElementById(`tier-sku-${canal}`).value;
-            const disponible = document.getElementById(`tier-disp-${canal}`).checked;
-            const tipo_promocion = document.getElementById(`tier-promo-${canal}`).value;
-            const valorInput = document.getElementById(`tier-valor-promo-${canal}`);
-            const valor_promocion = valorInput.disabled ? null : valorInput.value;
-            const feedback = tiersTbody.querySelector(`[data-feedback="${canal}"]`);
-
+        // Guarda un canal leyendo los controles de su fila. Devuelve una Promise
+        // { canal, ok, message } reutilizada por el boton de fila y por "Guardar todos".
+        const guardarTierCanal = (canal, btn) => {
             const pintarFeedback = (texto, ok) => {
-                if (!feedback) return;
-                feedback.textContent = texto;
-                feedback.style.color = ok ? "#047857" : "#be123c";
+                const nodo = tiersTbody.querySelector(`[data-feedback="${canal}"]`);
+                if (!nodo) return;
+                nodo.textContent = texto;
+                nodo.style.color = ok ? "#047857" : "#be123c";
             };
 
-            btn.disabled = true;
-            btn.classList.add("opacity-50");
+            const inputPrecio = document.getElementById(`tier-precio-${canal}`);
+            const inputSku = document.getElementById(`tier-sku-${canal}`);
+            const inputDisp = document.getElementById(`tier-disp-${canal}`);
+            const selectPromo = document.getElementById(`tier-promo-${canal}`);
+            const valorInput = document.getElementById(`tier-valor-promo-${canal}`);
+
+            const finalizar = (ok, message) => {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.classList.remove("opacity-50");
+                }
+                return { canal: canal, ok: ok, message: message || "" };
+            };
+
+            if (!tiersActuales.id) {
+                pintarFeedback("Sin plato seleccionado", false);
+                return Promise.resolve(finalizar(false, "Sin plato seleccionado"));
+            }
+            if (!inputPrecio || !selectPromo) {
+                pintarFeedback("Fila incompleta", false);
+                return Promise.resolve(finalizar(false, "Fila incompleta"));
+            }
+
+            if (btn) {
+                btn.disabled = true;
+                btn.classList.add("opacity-50");
+            }
             pintarFeedback("Guardando...", true);
 
-            fetch(canalesTier(tiersActuales.entity, tiersActuales.id, "guardar/"), {
+            return fetch(canalesTier(tiersActuales.entity, tiersActuales.id, "guardar/"), {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -1213,33 +1234,81 @@ document.addEventListener("DOMContentLoaded", () => {
                 },
                 body: JSON.stringify({
                     canal: canal,
-                    precio: precio,
-                    sku_externo: sku_externo,
-                    disponible: disponible,
-                    tipo_promocion: tipo_promocion,
-                    valor_promocion: valor_promocion
+                    precio: inputPrecio.value,
+                    sku_externo: inputSku ? inputSku.value : "",
+                    disponible: inputDisp ? inputDisp.checked : true,
+                    tipo_promocion: selectPromo.value,
+                    valor_promocion: (valorInput && !valorInput.disabled) ? valorInput.value : null
                 })
             })
             .then(res => res.json().then(data => ({ ok: res.ok, data: data })))
             .then(({ ok, data }) => {
-                btn.disabled = false;
-                btn.classList.remove("opacity-50");
                 if (ok && data.success) {
                     const etiqueta = data.etiqueta_promocion || data.promo_label || "";
                     pintarFeedback(etiqueta ? `Guardado ✓ ${etiqueta}` : "Guardado ✓", true);
-                    if (window.showToast) window.showToast(data.message || "Tarifa actualizada con éxito", "success");
-                } else {
-                    pintarFeedback(data.message || "Error al guardar", false);
-                    if (window.showToast) window.showToast(data.message || "Error al actualizar tarifa", "error");
+                    return finalizar(true, data.message || "Tarifa actualizada con éxito");
                 }
+                const mensaje = data.message || "Error al guardar";
+                pintarFeedback(mensaje, false);
+                return finalizar(false, mensaje);
             })
             .catch(err => {
-                btn.disabled = false;
-                btn.classList.remove("opacity-50");
+                console.error(err);
                 pintarFeedback("Error de conexión", false);
-                if (window.showToast) window.showToast("Error al guardar cambios de precio", "error");
+                return finalizar(false, "Error de conexión");
+            });
+        };
+
+        tiersTbody.addEventListener("click", (e) => {
+            const btn = e.target.closest(".btn-guardar-tier");
+            if (!btn) return;
+            guardarTierCanal(btn.dataset.canal, btn).then(resultado => {
+                if (!window.showToast) return;
+                if (resultado.ok) {
+                    window.showToast(resultado.message || "Tarifa actualizada con éxito", "success");
+                } else {
+                    window.showToast(resultado.message || "Error al actualizar tarifa", "error");
+                }
             });
         });
+
+        const btnGuardarTodosTiers = document.getElementById("btn-guardar-todos-tiers");
+        if (btnGuardarTodosTiers) {
+            btnGuardarTodosTiers.addEventListener("click", () => {
+                if (!tiersActuales.id) {
+                    if (window.showToast) window.showToast("Selecciona un plato o menú primero", "error");
+                    return;
+                }
+
+                const botones = Array.prototype.slice.call(
+                    tiersTbody.querySelectorAll(".btn-guardar-tier")
+                );
+                if (!botones.length) {
+                    if (window.showToast) window.showToast("No hay canales para guardar", "error");
+                    return;
+                }
+
+                btnGuardarTodosTiers.disabled = true;
+                btnGuardarTodosTiers.classList.add("opacity-50");
+
+                const promesas = botones.map(b => guardarTierCanal(b.dataset.canal, b));
+                Promise.all(promesas).then(resultados => {
+                    btnGuardarTodosTiers.disabled = false;
+                    btnGuardarTodosTiers.classList.remove("opacity-50");
+
+                    const fallos = resultados.filter(r => !r.ok);
+                    if (!window.showToast) return;
+                    if (!fallos.length) {
+                        window.showToast(`Todos los canales guardados (${resultados.length})`, "success");
+                    } else {
+                        window.showToast(
+                            `No se pudieron guardar ${fallos.length} de ${resultados.length} canales`,
+                            "error"
+                        );
+                    }
+                });
+            });
+        }
 
         document.querySelectorAll(".btn-ver-price-tiers").forEach(btn => {
             btn.addEventListener("click", () => {
