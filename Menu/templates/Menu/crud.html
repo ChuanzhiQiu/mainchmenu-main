@@ -6,9 +6,13 @@
 
     <!-- Navegación por pestañas de Edición -->
     <div class="flex items-center gap-1 p-1 bg-white rounded-2xl shadow-sm border border-slate-200 w-full sm:w-auto overflow-x-auto">
-        <a href="{{ request.path }}?tab=carta" class="{% if tab != 'mesas' %}bg-amber-500 text-slate-950{% else %}text-slate-600 hover:bg-slate-100{% endif %} px-4 py-2 rounded-xl text-sm font-bold transition inline-flex items-center gap-2 whitespace-nowrap">
+        <a href="{{ request.path }}?tab=carta" class="{% if tab != 'mesas' and tab != 'carta_publica' %}bg-amber-500 text-slate-950{% else %}text-slate-600 hover:bg-slate-100{% endif %} px-4 py-2 rounded-xl text-sm font-bold transition inline-flex items-center gap-2 whitespace-nowrap">
             <i data-lucide="chef-hat" class="w-4 h-4"></i>
             Carta y Cocina
+        </a>
+        <a href="{{ request.path }}?tab=carta_publica" class="{% if tab == 'carta_publica' %}bg-amber-500 text-slate-950{% else %}text-slate-600 hover:bg-slate-100{% endif %} px-4 py-2 rounded-xl text-sm font-bold transition inline-flex items-center gap-2 whitespace-nowrap">
+            <i data-lucide="camera" class="w-4 h-4"></i>
+            Carta y Fotos
         </a>
         {% if modulos.salones_mesas %}
         <a href="{{ request.path }}?tab=mesas" class="{% if tab == 'mesas' %}bg-amber-500 text-slate-950{% else %}text-slate-600 hover:bg-slate-100{% endif %} px-4 py-2 rounded-xl text-sm font-bold transition inline-flex items-center gap-2 whitespace-nowrap">
@@ -153,6 +157,10 @@
             </table>
         </div>
     </div>
+
+    {% elif tab == 'carta_publica' %}
+
+    {% include "Menu/_crud_carta_publica.html" %}
 
     {% else %}
 

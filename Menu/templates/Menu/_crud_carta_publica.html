@@ -1,0 +1,653 @@
+{% load formato %}
+{# Pestaña "Carta y Fotos": edición rápida (fotos, precio, descripción y visibilidad) sin recargar. #}
+<div id="carta-fotos-root" class="space-y-6">
+
+    <!-- Encabezado + progreso de fotos -->
+    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+            <div class="min-w-0">
+                <div class="flex items-center gap-2 text-amber-600 font-bold text-xs uppercase tracking-wider mb-1">
+                    <i data-lucide="camera" class="w-4 h-4"></i>
+                    <span>Carta Web y WhatsApp</span>
+                </div>
+                <h1 class="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">Carta Web y Fotos</h1>
+                <p class="text-sm text-slate-500 mt-1 max-w-2xl">
+                    Toca o arrastra una foto sobre cada plato. Se optimiza sola y se publica al instante
+                    en menu.mainch.cl y WhatsApp sin recargar la página.
+                </p>
+            </div>
+            <a href="{{ public_menu_url }}" target="_blank" rel="noopener noreferrer"
+               class="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm rounded-xl shadow-sm hover:shadow transition whitespace-nowrap">
+                <i data-lucide="external-link" class="w-4 h-4"></i>
+                <span>Ver carta en vivo ↗</span>
+            </a>
+        </div>
+
+        <div class="mt-5">
+            <div class="flex items-center justify-between gap-3 mb-1.5">
+                <span class="text-xs font-bold text-slate-700 uppercase tracking-wide">Fotos cargadas (platos visibles)</span>
+                <span class="text-xs font-black text-slate-900" id="carta-fotos-contador">0 / 0</span>
+            </div>
+            <div style="width:100%;height:10px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
+                <div id="carta-fotos-bar"
+                     style="width:0%;height:100%;background:#10b981;border-radius:999px;transition:width .35s ease;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Barra de búsqueda y filtros -->
+    <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+        <label for="carta-fotos-buscar" class="sr-only">Buscar plato o combo</label>
+        <div class="flex items-center gap-2">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 shrink-0"></i>
+            <input type="search" id="carta-fotos-buscar" autocomplete="off"
+                   placeholder="Buscar plato o combo (ej. mongoliana, bao, chaumín)..."
+                   class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-800">
+        </div>
+        <div class="flex flex-wrap items-center gap-2" id="carta-fotos-filtros">
+            <button type="button" data-filtro="visible"
+                    class="carta-filtro-btn px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-2">
+                <span>En web y WhatsApp</span>
+                <span class="carta-filtro-count px-1.5 py-0.5 rounded-full bg-white/70 text-[10px] font-black">0</span>
+            </button>
+            <button type="button" data-filtro="faltan"
+                    class="carta-filtro-btn px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-2">
+                <span>Faltan fotos</span>
+                <span class="carta-filtro-count px-1.5 py-0.5 rounded-full bg-white/70 text-[10px] font-black">0</span>
+            </button>
+            <button type="button" data-filtro="todos"
+                    class="carta-filtro-btn px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-2">
+                <span>Todos</span>
+                <span class="carta-filtro-count px-1.5 py-0.5 rounded-full bg-white/70 text-[10px] font-black">0</span>
+            </button>
+            <button type="button" data-filtro="ocultos"
+                    class="carta-filtro-btn px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-2">
+                <span>Ocultos</span>
+                <span class="carta-filtro-count px-1.5 py-0.5 rounded-full bg-white/70 text-[10px] font-black">0</span>
+            </button>
+        </div>
+        <p class="text-xs text-slate-400" id="carta-fotos-sin-resultados" style="display:none;">
+            No hay platos que coincidan con la búsqueda o el filtro.
+        </p>
+    </div>
+
+    <!-- Grid de tarjetas -->
+    <div id="carta-fotos-grid" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+        {% for plato in platos_carta_publica %}
+        <div data-carta-card data-entity="plato" data-id="{{ plato.id }}"
+             data-visible="{{ plato.visible_en_carta|yesno:'true,false' }}"
+             data-has-photo="{% if plato.imagen_url %}true{% else %}false{% endif %}"
+             data-search="{{ plato.nombre|lower }} {% if plato.categoria %}{{ plato.categoria.nombre|lower }}{% endif %} {{ plato.numero_carta|lower }}"
+             class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex gap-4 transition-opacity">
+
+            <!-- Caja de foto -->
+            <div style="flex-shrink:0;width:96px;">
+                <label class="carta-dropzone block cursor-pointer transition"
+                       style="width:96px;height:96px;border-radius:10px;border:2px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;background:#f8fafc;overflow:hidden;position:relative;">
+                    <input type="file" accept="image/*" class="carta-file-input" style="display:none;">
+                    <img class="carta-foto-preview" alt="Foto de {{ plato.nombre }}" loading="lazy" decoding="async"
+                         {% if plato.imagen_url %}src="{{ plato.imagen_url }}"{% endif %}
+                         style="width:96px;height:96px;object-fit:cover;border-radius:10px;{% if not plato.imagen_url %}display:none;{% endif %}">
+                    <span class="carta-dropzone-vacio" style="display:{% if plato.imagen_url %}none{% else %}flex{% endif %};flex-direction:column;align-items:center;gap:4px;color:#94a3b8;">
+                        <i data-lucide="camera" class="w-5 h-5"></i>
+                        <span style="font-size:10px;font-weight:700;">Subir foto</span>
+                    </span>
+                </label>
+                <div class="carta-foto-acciones" style="margin-top:6px;display:{% if plato.imagen_url %}flex{% else %}none{% endif %};gap:4px;justify-content:center;">
+                    <button type="button" class="carta-btn-cambiar" style="font-size:10px;font-weight:700;color:#2563eb;background:transparent;border:none;cursor:pointer;padding:0;">Cambiar</button>
+                    <span style="color:#cbd5e1;font-size:10px;">|</span>
+                    <button type="button" class="carta-btn-quitar" style="font-size:10px;font-weight:700;color:#e11d48;background:transparent;border:none;cursor:pointer;padding:0;">Quitar</button>
+                </div>
+                <p class="carta-foto-status" aria-live="polite" style="margin-top:4px;font-size:10px;font-weight:600;line-height:1.25;color:#64748b;text-align:center;"></p>
+            </div>
+
+            <!-- Datos -->
+            <div class="min-w-0 flex-1 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            {% if plato.numero_carta %}
+                            <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] leading-none">#{{ plato.numero_carta }}</span>
+                            {% endif %}
+                            <span class="font-bold text-slate-900 text-sm truncate block">{{ plato.nombre }}</span>
+                        </div>
+                        <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">
+                            {% if plato.categoria %}{{ plato.categoria.nombre }}{% else %}Sin categoría{% endif %}
+                        </span>
+                    </div>
+                </div>
+
+                <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input type="checkbox" class="carta-toggle-visible" style="width:18px;height:18px;cursor:pointer;"
+                           {% if plato.visible_en_carta %}checked{% endif %}>
+                    <span style="font-size:11px;font-weight:700;color:#334155;">Visible en web y WhatsApp</span>
+                </label>
+
+                <div class="space-y-1.5">
+                    <div class="flex items-center gap-1.5">
+                        <span style="font-size:11px;font-weight:700;color:#64748b;">$</span>
+                        <input type="number" class="carta-input-precio" min="0" step="100" inputmode="numeric"
+                               value="{{ plato.valor|floatformat:0 }}"
+                               aria-label="Precio de {{ plato.nombre }}"
+                               style="width:104px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;color:#0f172a;">
+                        <span style="font-size:10px;font-weight:600;color:#94a3b8;">CLP</span>
+                    </div>
+                    <textarea class="carta-input-descripcion" rows="2" placeholder="Descripción pública (ingredientes, acompañamiento...)"
+                              aria-label="Descripción de {{ plato.nombre }}"
+                              style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;color:#0f172a;resize:vertical;">{{ plato.descripcion }}</textarea>
+                    <div class="flex items-center gap-2">
+                        <button type="button" class="carta-btn-guardar px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition">
+                            Guardar
+                        </button>
+                        <span class="carta-guardar-status" aria-live="polite" style="font-size:10px;font-weight:700;color:#059669;"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+
+        {% for menu in menus_carta_publica %}
+        <div data-carta-card data-entity="menu" data-id="{{ menu.id }}"
+             data-visible="{{ menu.visible_en_carta|yesno:'true,false' }}"
+             data-has-photo="{% if menu.imagen_url %}true{% else %}false{% endif %}"
+             data-search="{{ menu.nombre|lower }} {{ menu.grupo|lower }} combo"
+             class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex gap-4 transition-opacity">
+
+            <div style="flex-shrink:0;width:96px;">
+                <label class="carta-dropzone block cursor-pointer transition"
+                       style="width:96px;height:96px;border-radius:10px;border:2px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;background:#f8fafc;overflow:hidden;position:relative;">
+                    <input type="file" accept="image/*" class="carta-file-input" style="display:none;">
+                    <img class="carta-foto-preview" alt="Foto de {{ menu.nombre }}" loading="lazy" decoding="async"
+                         {% if menu.imagen_url %}src="{{ menu.imagen_url }}"{% endif %}
+                         style="width:96px;height:96px;object-fit:cover;border-radius:10px;{% if not menu.imagen_url %}display:none;{% endif %}">
+                    <span class="carta-dropzone-vacio" style="display:{% if menu.imagen_url %}none{% else %}flex{% endif %};flex-direction:column;align-items:center;gap:4px;color:#94a3b8;">
+                        <i data-lucide="camera" class="w-5 h-5"></i>
+                        <span style="font-size:10px;font-weight:700;">Subir foto</span>
+                    </span>
+                </label>
+                <div class="carta-foto-acciones" style="margin-top:6px;display:{% if menu.imagen_url %}flex{% else %}none{% endif %};gap:4px;justify-content:center;">
+                    <button type="button" class="carta-btn-cambiar" style="font-size:10px;font-weight:700;color:#2563eb;background:transparent;border:none;cursor:pointer;padding:0;">Cambiar</button>
+                    <span style="color:#cbd5e1;font-size:10px;">|</span>
+                    <button type="button" class="carta-btn-quitar" style="font-size:10px;font-weight:700;color:#e11d48;background:transparent;border:none;cursor:pointer;padding:0;">Quitar</button>
+                </div>
+                <p class="carta-foto-status" aria-live="polite" style="margin-top:4px;font-size:10px;font-weight:600;line-height:1.25;color:#64748b;text-align:center;"></p>
+            </div>
+
+            <div class="min-w-0 flex-1 space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <span class="font-bold text-slate-900 text-sm truncate block">{{ menu.nombre }}</span>
+                        <span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 text-[10px] font-bold">
+                            Combo · {{ menu.grupo }}
+                        </span>
+                    </div>
+                </div>
+
+                <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                    <input type="checkbox" class="carta-toggle-visible" style="width:18px;height:18px;cursor:pointer;"
+                           {% if menu.visible_en_carta %}checked{% endif %}>
+                    <span style="font-size:11px;font-weight:700;color:#334155;">Visible en web y WhatsApp</span>
+                </label>
+
+                <div class="space-y-1.5">
+                    <div class="flex items-center gap-1.5">
+                        <span style="font-size:11px;font-weight:700;color:#64748b;">$</span>
+                        <input type="number" class="carta-input-precio" min="0" step="100" inputmode="numeric"
+                               value="{{ menu.precio_menus|floatformat:0 }}"
+                               aria-label="Precio de {{ menu.nombre }}"
+                               style="width:104px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;color:#0f172a;">
+                        <span style="font-size:10px;font-weight:600;color:#94a3b8;">CLP</span>
+                    </div>
+                    <textarea class="carta-input-descripcion" rows="2" placeholder="Descripción pública del combo..."
+                              aria-label="Descripción de {{ menu.nombre }}"
+                              style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;color:#0f172a;resize:vertical;">{{ menu.descripcion }}</textarea>
+                    <div class="flex items-center gap-2">
+                        <button type="button" class="carta-btn-guardar px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition">
+                            Guardar
+                        </button>
+                        <span class="carta-guardar-status" aria-live="polite" style="font-size:10px;font-weight:700;color:#059669;"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const root = document.getElementById("carta-fotos-root");
+    if (!root) return;
+
+    const URL_PLATO_CARTA = "{% url 'Menu:tenant_carta_rapida_plato' restaurante.slug %}";
+    const URL_MENU_CARTA = "{% url 'Menu:tenant_carta_rapida_menu' restaurante.slug %}";
+    const URL_SUBIR_PLATO = "{% url 'Menu:tenant_subir_imagen_plato' restaurante.slug %}";
+    const URL_SUBIR_MENU = "{% url 'Menu:tenant_subir_imagen_menu' restaurante.slug %}";
+
+    const getCookie = (name) => {
+        let cookieValue = null;
+        if (document.cookie && document.cookie !== "") {
+            const cookies = document.cookie.split(";");
+            for (let i = 0; i < cookies.length; i++) {
+                const cookie = cookies[i].trim();
+                if (cookie.substring(0, name.length + 1) === (name + "=")) {
+                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                    break;
+                }
+            }
+        }
+        return cookieValue;
+    };
+    const csrftoken = getCookie("csrftoken");
+
+    const buscarInput = document.getElementById("carta-fotos-buscar");
+    const barra = document.getElementById("carta-fotos-bar");
+    const contador = document.getElementById("carta-fotos-contador");
+    const sinResultados = document.getElementById("carta-fotos-sin-resultados");
+    const botonesFiltro = Array.prototype.slice.call(
+        root.querySelectorAll(".carta-filtro-btn")
+    );
+    const tarjetas = Array.prototype.slice.call(
+        root.querySelectorAll("[data-carta-card]")
+    );
+
+    let filtroActivo = "visible";
+
+    const avisar = (mensaje, tipo) => {
+        if (window.showToast) window.showToast(mensaje, tipo || "success");
+    };
+
+    /* ---------------- Estado derivado (barra + contadores) ---------------- */
+
+    const tarjetaVisible = (card) => card.getAttribute("data-visible") === "true";
+    const tarjetaConFoto = (card) => card.getAttribute("data-has-photo") === "true";
+
+    const recalcular = () => {
+        let visibles = 0;
+        let conFoto = 0;
+        let faltan = 0;
+        let ocultos = 0;
+
+        tarjetas.forEach((card) => {
+            if (tarjetaVisible(card)) {
+                visibles += 1;
+                if (tarjetaConFoto(card)) conFoto += 1;
+                else faltan += 1;
+            } else {
+                ocultos += 1;
+            }
+        });
+
+        if (contador) contador.textContent = conFoto + " / " + visibles;
+        if (barra) {
+            const pct = visibles > 0 ? Math.round((conFoto * 100) / visibles) : 0;
+            barra.style.width = pct + "%";
+            barra.style.background = pct === 100 ? "#10b981" : "#f59e0b";
+        }
+
+        const conteos = {
+            visible: visibles,
+            faltan: faltan,
+            todos: tarjetas.length,
+            ocultos: ocultos,
+        };
+        botonesFiltro.forEach((btn) => {
+            const badge = btn.querySelector(".carta-filtro-count");
+            if (badge) badge.textContent = String(conteos[btn.getAttribute("data-filtro")] || 0);
+        });
+    };
+
+    const aplicarFiltros = () => {
+        const termino = (buscarInput && buscarInput.value ? buscarInput.value : "").trim().toLowerCase();
+        let mostradas = 0;
+
+        tarjetas.forEach((card) => {
+            const visible = tarjetaVisible(card);
+            let pasaFiltro;
+            if (filtroActivo === "visible") pasaFiltro = visible;
+            else if (filtroActivo === "faltan") pasaFiltro = visible && !tarjetaConFoto(card);
+            else if (filtroActivo === "ocultos") pasaFiltro = !visible;
+            else pasaFiltro = true;
+
+            const texto = card.getAttribute("data-search") || "";
+            const pasaBusqueda = !termino || texto.indexOf(termino) !== -1;
+            const mostrar = pasaFiltro && pasaBusqueda;
+
+            card.style.display = mostrar ? "" : "none";
+            if (mostrar) mostradas += 1;
+        });
+
+        if (sinResultados) sinResultados.style.display = mostradas === 0 ? "block" : "none";
+    };
+
+    const marcarFiltroActivo = () => {
+        botonesFiltro.forEach((btn) => {
+            const activo = btn.getAttribute("data-filtro") === filtroActivo;
+            btn.style.background = activo ? "#f59e0b" : "#f1f5f9";
+            btn.style.color = activo ? "#0f172a" : "#475569";
+            btn.style.border = activo ? "1px solid #d97706" : "1px solid #e2e8f0";
+        });
+    };
+
+    const refrescar = () => {
+        recalcular();
+        aplicarFiltros();
+        marcarFiltroActivo();
+    };
+
+    botonesFiltro.forEach((btn) => {
+        btn.addEventListener("click", () => {
+            filtroActivo = btn.getAttribute("data-filtro") || "visible";
+            refrescar();
+        });
+    });
+
+    if (buscarInput) buscarInput.addEventListener("input", aplicarFiltros);
+
+    /* ---------------- Compresión de imagen en el navegador ---------------- */
+
+    const cargarImagenConObjetoUrl = (file) => new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            resolve(img);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error("No se pudo leer la imagen seleccionada."));
+        };
+        img.src = url;
+    });
+
+    const cargarImagen = (file) => {
+        if (window.createImageBitmap) {
+            return window.createImageBitmap(file).catch(() => cargarImagenConObjetoUrl(file));
+        }
+        return cargarImagenConObjetoUrl(file);
+    };
+
+    const comprimir = async (file) => {
+        const fuente = await cargarImagen(file);
+        const anchoOriginal = fuente.width || 0;
+        const altoOriginal = fuente.height || 0;
+        if (!anchoOriginal || !altoOriginal) {
+            throw new Error("La imagen seleccionada no es válida.");
+        }
+        const maxDim = 900;
+        const escala = Math.min(1, maxDim / Math.max(anchoOriginal, altoOriginal));
+        const ancho = Math.max(1, Math.round(anchoOriginal * escala));
+        const alto = Math.max(1, Math.round(altoOriginal * escala));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = ancho;
+        canvas.height = alto;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("El navegador no permite procesar la imagen.");
+        ctx.drawImage(fuente, 0, 0, ancho, alto);
+        if (fuente.close) fuente.close();
+
+        const aBlob = (mime) => new Promise((resolve) => canvas.toBlob(resolve, mime, 0.82));
+        let blob = await aBlob("image/webp");
+        if (!blob || blob.type !== "image/webp") blob = await aBlob("image/jpeg");
+        if (!blob) throw new Error("No se pudo comprimir la imagen.");
+        return blob;
+    };
+
+    const esHeic = (file) => {
+        const tipo = (file.type || "").toLowerCase();
+        const nombre = (file.name || "").toLowerCase();
+        return tipo.indexOf("heic") !== -1 || tipo.indexOf("heif") !== -1
+            || /\.(heic|heif)$/.test(nombre);
+    };
+
+    /* ---------------- Subida de foto ---------------- */
+
+    const subirFoto = async (card, file) => {
+        const entidad = card.getAttribute("data-entity");
+        const entidadId = card.getAttribute("data-id");
+        const status = card.querySelector(".carta-foto-status");
+        const setStatus = (texto) => {
+            if (status) status.textContent = texto || "";
+        };
+
+        if (!file) return;
+        if (!/^image\//.test(file.type || "") && !esHeic(file)) {
+            setStatus("Selecciona una imagen válida (JPG, PNG o WebP).");
+            return;
+        }
+
+        setStatus("Optimizando...");
+        try {
+            const blob = await comprimir(file);
+            setStatus("Subiendo...");
+            const extension = blob.type === "image/webp" ? ".webp" : ".jpg";
+            const nombreBase = (file.name || "foto").replace(/\.[^.]+$/, "");
+            const formData = new FormData();
+            formData.append("imagen", blob, nombreBase + extension);
+            formData.append(entidad === "menu" ? "menu_id" : "plato_id", entidadId);
+
+            const resp = await fetch(
+                entidad === "menu" ? URL_SUBIR_MENU : URL_SUBIR_PLATO,
+                { method: "POST", body: formData, headers: { "X-CSRFToken": csrftoken } }
+            );
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success || !data.imagen_url) {
+                throw new Error(data.message || "No se pudo subir la foto.");
+            }
+
+            const preview = card.querySelector(".carta-foto-preview");
+            const vacio = card.querySelector(".carta-dropzone-vacio");
+            const acciones = card.querySelector(".carta-foto-acciones");
+            if (preview) {
+                preview.src = data.imagen_url;
+                preview.style.display = "block";
+            }
+            if (vacio) vacio.style.display = "none";
+            if (acciones) acciones.style.display = "flex";
+
+            card.setAttribute("data-has-photo", "true");
+            setStatus("✓ Foto lista");
+            refrescar();
+            avisar("Foto publicada en la carta.", "success");
+        } catch (err) {
+            if (esHeic(file)) {
+                setStatus("Tu navegador de PC no puede abrir .HEIC directo. Súbela desde el celular o conviértela a JPG/PNG.");
+            } else {
+                setStatus((err && err.message) || "No se pudo subir la foto.");
+            }
+            avisar((err && err.message) || "No se pudo subir la foto.", "error");
+        }
+    };
+
+    const quitarFoto = async (card) => {
+        const entidad = card.getAttribute("data-entity");
+        const entidadId = card.getAttribute("data-id");
+        const status = card.querySelector(".carta-foto-status");
+        const setStatus = (texto) => {
+            if (status) status.textContent = texto || "";
+        };
+
+        setStatus("Quitando foto...");
+        try {
+            const resp = await fetch(
+                entidad === "menu" ? URL_MENU_CARTA : URL_PLATO_CARTA,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                    body: JSON.stringify({ id: Number(entidadId), imagen_url: "" }),
+                }
+            );
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success) {
+                throw new Error(data.message || "No se pudo quitar la foto.");
+            }
+
+            const preview = card.querySelector(".carta-foto-preview");
+            const vacio = card.querySelector(".carta-dropzone-vacio");
+            const acciones = card.querySelector(".carta-foto-acciones");
+            if (preview) {
+                preview.removeAttribute("src");
+                preview.style.display = "none";
+            }
+            if (vacio) vacio.style.display = "flex";
+            if (acciones) acciones.style.display = "none";
+
+            card.setAttribute("data-has-photo", "false");
+            setStatus("");
+            refrescar();
+            avisar("Foto quitada de la carta.", "success");
+        } catch (err) {
+            setStatus((err && err.message) || "No se pudo quitar la foto.");
+            avisar((err && err.message) || "No se pudo quitar la foto.", "error");
+        }
+    };
+
+    /* ---------------- Visibilidad ---------------- */
+
+    const guardarVisible = async (card, visible) => {
+        const entidad = card.getAttribute("data-entity");
+        const entidadId = card.getAttribute("data-id");
+        try {
+            const resp = await fetch(
+                entidad === "menu" ? URL_MENU_CARTA : URL_PLATO_CARTA,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                    body: JSON.stringify({ id: Number(entidadId), visible_en_carta: !!visible }),
+                }
+            );
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success) {
+                throw new Error(data.message || "No se pudo actualizar la visibilidad.");
+            }
+            card.setAttribute("data-visible", data.visible_en_carta ? "true" : "false");
+            card.style.opacity = data.visible_en_carta ? "1" : "0.55";
+            refrescar();
+            avisar(
+                data.visible_en_carta ? "Publicado en la carta." : "Oculto de la carta.",
+                "success"
+            );
+        } catch (err) {
+            const toggle = card.querySelector(".carta-toggle-visible");
+            if (toggle) toggle.checked = !visible;
+            avisar((err && err.message) || "No se pudo actualizar la visibilidad.", "error");
+        }
+    };
+
+    /* ---------------- Precio + descripción ---------------- */
+
+    const guardarDatos = async (card) => {
+        const entidad = card.getAttribute("data-entity");
+        const entidadId = card.getAttribute("data-id");
+        const precioInput = card.querySelector(".carta-input-precio");
+        const descInput = card.querySelector(".carta-input-descripcion");
+        const status = card.querySelector(".carta-guardar-status");
+        const setStatus = (texto) => {
+            if (status) status.textContent = texto || "";
+        };
+
+        const precio = precioInput ? Number(precioInput.value) : NaN;
+        if (precioInput && (isNaN(precio) || precio < 0)) {
+            setStatus("Precio inválido");
+            if (status) status.style.color = "#e11d48";
+            return;
+        }
+
+        const payload = {
+            id: Number(entidadId),
+            descripcion: descInput ? descInput.value : "",
+        };
+        if (entidad === "menu") payload.precio_menus = precio;
+        else payload.valor = precio;
+
+        setStatus("Guardando...");
+        if (status) status.style.color = "#64748b";
+        try {
+            const resp = await fetch(
+                entidad === "menu" ? URL_MENU_CARTA : URL_PLATO_CARTA,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                    body: JSON.stringify(payload),
+                }
+            );
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success) {
+                throw new Error(data.message || "No se pudo guardar.");
+            }
+            if (precioInput) {
+                const nuevo = entidad === "menu" ? data.precio_menus : data.valor;
+                precioInput.value = String(nuevo);
+            }
+            setStatus("✓ Guardado");
+            if (status) status.style.color = "#059669";
+            avisar(data.message || "Cambios guardados en la carta.", "success");
+        } catch (err) {
+            setStatus((err && err.message) || "No se pudo guardar.");
+            if (status) status.style.color = "#e11d48";
+            avisar((err && err.message) || "No se pudo guardar.", "error");
+        }
+    };
+
+    /* ---------------- Cableado por tarjeta (todo defensivo) ---------------- */
+
+    tarjetas.forEach((card) => {
+        card.style.opacity = tarjetaVisible(card) ? "1" : "0.55";
+
+        const dropzone = card.querySelector(".carta-dropzone");
+        const fileInput = card.querySelector(".carta-file-input");
+        const btnCambiar = card.querySelector(".carta-btn-cambiar");
+        const btnQuitar = card.querySelector(".carta-btn-quitar");
+        const toggle = card.querySelector(".carta-toggle-visible");
+        const btnGuardar = card.querySelector(".carta-btn-guardar");
+
+        if (fileInput) {
+            fileInput.addEventListener("change", () => {
+                const file = fileInput.files && fileInput.files[0];
+                fileInput.value = "";
+                if (!file) return;
+                subirFoto(card, file);
+            });
+        }
+
+        if (dropzone) {
+            dropzone.addEventListener("dragover", (e) => {
+                e.preventDefault();
+                dropzone.style.borderColor = "#f59e0b";
+                dropzone.style.background = "#fffbeb";
+            });
+            dropzone.addEventListener("dragleave", () => {
+                dropzone.style.borderColor = "#cbd5e1";
+                dropzone.style.background = "#f8fafc";
+            });
+            dropzone.addEventListener("drop", (e) => {
+                e.preventDefault();
+                dropzone.style.borderColor = "#cbd5e1";
+                dropzone.style.background = "#f8fafc";
+                const dt = e.dataTransfer;
+                const file = dt && dt.files ? dt.files[0] : null;
+                if (!file) return;
+                subirFoto(card, file);
+            });
+        }
+
+        if (btnCambiar && fileInput) {
+            btnCambiar.addEventListener("click", () => fileInput.click());
+        }
+        if (btnQuitar) {
+            btnQuitar.addEventListener("click", () => quitarFoto(card));
+        }
+        if (toggle) {
+            toggle.addEventListener("change", () => guardarVisible(card, toggle.checked));
+        }
+        if (btnGuardar) {
+            btnGuardar.addEventListener("click", () => guardarDatos(card));
+        }
+    });
+
+    refrescar();
+});
+</script>

@@ -760,6 +760,256 @@ class SubirImagenTests(PublicMenuAPIBase):
         self.assertEqual(self.plato.imagen_url, "")
 
 
+class CartaYFotosTabRenderTests(PublicMenuAPIBase):
+    """Pestaña `?tab=carta_publica`: solo platos/combos vivos y URL pública."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("admincf", "h@h.cl", "x")
+        self.client.force_login(self.admin)
+
+    def test_tab_renderiza_panel(self):
+        with patch.dict(os.environ, {"PUBLIC_MENU_URL": "https://menu.mainch.cl"}):
+            resp = self.client.get(f"/r/{self.tenant.slug}/crud/?tab=carta_publica")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Carta Web y Fotos")
+        self.assertContains(resp, "Carta y Fotos")
+        self.assertContains(resp, "https://menu.mainch.cl")
+
+    def test_public_menu_url_por_defecto(self):
+        with patch.dict(os.environ, {"PUBLIC_MENU_URL": ""}):
+            resp = self.client.get(f"/r/{self.tenant.slug}/crud/?tab=carta_publica")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "https://menu.mainch.cl")
+
+    def test_platos_archivados_no_aparecen(self):
+        resp = self.client.get(f"/r/{self.tenant.slug}/crud/?tab=carta_publica")
+        platos = list(resp.context["platos_carta_publica"])
+        # El genérico archivado y las colaciones 7.2/10.2/10.3 no son platos vivos.
+        self.assertNotIn(
+            "Colación Carne Mongoliana", [p.nombre for p in platos]
+        )
+        self.assertFalse(any(not p.activo for p in platos))
+        self.assertIn("Arroz Chaufán", [p.nombre for p in platos])
+
+    def test_combos_activos_en_contexto(self):
+        Menu.all_objects.filter(restaurante=self.tenant, nombre="Promo 2 Bao zi").update(
+            activo=False
+        )
+        resp = self.client.get(f"/r/{self.tenant.slug}/crud/?tab=carta_publica")
+        combos = list(resp.context["menus_carta_publica"])
+        nombres = [c.nombre for c in combos]
+        # Los combos archivados del POS no se publican ni se editan aquí.
+        self.assertNotIn("Promo 2 Bao zi", nombres)
+        # Los combos activos se listan aunque estén ocultos de la carta web:
+        # el dueño debe poder reactivarlos desde el filtro "Ocultos".
+        self.assertIn("Promo Consomé + Bao zi", nombres)
+        self.assertTrue(all(c.activo for c in combos))
+        self.assertFalse(
+            Menu.all_objects.get(
+                restaurante=self.tenant, nombre="Promo Consomé + Bao zi"
+            ).visible_en_carta
+        )
+
+    def test_contexto_aislado_por_tenant(self):
+        resp = self.client.get(f"/r/{self.otro.slug}/crud/?tab=carta_publica")
+        self.assertEqual(resp.status_code, 200)
+        platos = list(resp.context["platos_carta_publica"])
+        self.assertTrue(all(p.nombre.endswith("(Otro)") for p in platos))
+
+
+class CartaRapidaPlatoTests(PublicMenuAPIBase):
+    """`carta_rapida_plato`: RBAC, validaciones estrictas y actualización parcial."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("admincrp", "i@i.cl", "x")
+        self.url = "/r/mainch-carta/plato/carta-rapida/"
+        self.plato = Plato.all_objects.get(restaurante=self.tenant, nombre="Arroz Chaufán")
+
+    def _post(self, payload):
+        return self.client.post(
+            self.url, data=json.dumps(payload), content_type="application/json"
+        )
+
+    def test_anonimo_no_autorizado(self):
+        self.assertEqual(self._post({"id": self.plato.id, "valor": 100}).status_code, 403)
+
+    def test_no_staff_no_autorizado(self):
+        User.objects.create_user(username="cajerocrp", password="x", is_staff=False)
+        self.client.login(username="cajerocrp", password="x")
+        self.assertEqual(self._post({"id": self.plato.id, "valor": 100}).status_code, 403)
+
+    @_sin_storage_env()
+    def test_ids_invalidos_devuelven_400(self):
+        self.client.force_login(self.admin)
+        for payload in ({"id": True}, {"id": 0}, {"id": -3}, {"id": "abc"}, {"valor": 10}):
+            with self.subTest(payload=payload):
+                self.assertEqual(self._post(payload).status_code, 400)
+
+    @_sin_storage_env()
+    def test_precio_invalido_devuelve_400(self):
+        self.client.force_login(self.admin)
+        for precio in (-1, "abc", True, "", None):
+            with self.subTest(precio=precio):
+                self.assertEqual(
+                    self._post({"id": self.plato.id, "valor": precio}).status_code, 400
+                )
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.valor, 2500)
+
+    @_sin_storage_env()
+    def test_visible_no_booleano_devuelve_400(self):
+        self.client.force_login(self.admin)
+        for visible in ("si", 1, 0, None):
+            with self.subTest(visible=visible):
+                self.assertEqual(
+                    self._post(
+                        {"id": self.plato.id, "visible_en_carta": visible}
+                    ).status_code,
+                    400,
+                )
+
+    @_sin_storage_env()
+    def test_imagen_url_invalida_devuelve_400(self):
+        self.client.force_login(self.admin)
+        for url in ("ftp://x.png", "javascript:alert(1)", "https://" + "a" * 600):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    self._post({"id": self.plato.id, "imagen_url": url}).status_code, 400
+                )
+
+    @_sin_storage_env()
+    def test_actualizacion_parcial_y_webhook(self):
+        self.client.force_login(self.admin)
+        descripcion_original = self.plato.descripcion
+
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            resp = self._post({"id": self.plato.id, "valor": 3200})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["valor"], 3200)
+        webhook.assert_called_once()
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.valor, 3200)
+        # El precio no debe tocar visibilidad ni descripción (update parcial).
+        self.assertTrue(self.plato.visible_en_carta)
+        self.assertEqual(self.plato.descripcion, descripcion_original)
+
+    @_sin_storage_env()
+    def test_actualiza_textos_visibilidad_y_limpia_imagen(self):
+        Plato.all_objects.filter(id=self.plato.id).update(
+            imagen_url="https://cdn.example.com/chaufan.webp"
+        )
+        self.client.force_login(self.admin)
+
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            resp = self._post({
+                "id": self.plato.id,
+                "descripcion": "  Arroz salteado con verduras  ",
+                "visible_en_carta": False,
+                "imagen_url": "",
+            })
+        self.assertEqual(resp.status_code, 200)
+        cuerpo = resp.json()
+        self.assertEqual(cuerpo["descripcion"], "Arroz salteado con verduras")
+        self.assertFalse(cuerpo["visible_en_carta"])
+        self.assertEqual(cuerpo["imagen_url"], "")
+        self.assertTrue(cuerpo["success"])
+        webhook.assert_called_once()
+
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.descripcion, "Arroz salteado con verduras")
+        self.assertFalse(self.plato.visible_en_carta)
+        self.assertEqual(self.plato.imagen_url, "")
+
+    @_sin_storage_env()
+    def test_plato_de_otro_tenant_devuelve_404(self):
+        ajeno = Plato.all_objects.get(restaurante=self.otro, nombre="Arroz Chaufán (Otro)")
+        self.client.force_login(self.admin)
+        resp = self._post({"id": ajeno.id, "valor": 100})
+        self.assertEqual(resp.status_code, 404)
+        ajeno.refresh_from_db()
+        self.assertEqual(ajeno.valor, 2500)
+
+
+class CartaRapidaMenuTests(PublicMenuAPIBase):
+    """`carta_rapida_menu`: actualización parcial sin tocar la M2M `platos`."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("admincrm", "j@j.cl", "x")
+        self.url = "/r/mainch-carta/menu/carta-rapida/"
+        self.menu = Menu.all_objects.get(restaurante=self.tenant, nombre="Promo 2 Bao zi")
+
+    def _post(self, payload):
+        return self.client.post(
+            self.url, data=json.dumps(payload), content_type="application/json"
+        )
+
+    def test_anonimo_no_autorizado(self):
+        self.assertEqual(
+            self._post({"id": self.menu.id, "precio_menus": 100}).status_code, 403
+        )
+
+    def test_no_staff_no_autorizado(self):
+        User.objects.create_user(username="cajerocrm", password="x", is_staff=False)
+        self.client.login(username="cajerocrm", password="x")
+        self.assertEqual(
+            self._post({"id": self.menu.id, "precio_menus": 100}).status_code, 403
+        )
+
+    @_sin_storage_env()
+    def test_validaciones_estrictas(self):
+        self.client.force_login(self.admin)
+        self.assertEqual(self._post({}).status_code, 400)
+        self.assertEqual(self._post({"id": True, "precio_menus": 100}).status_code, 400)
+        self.assertEqual(self._post({"id": self.menu.id, "precio_menus": -5}).status_code, 400)
+        self.assertEqual(
+            self._post({"id": self.menu.id, "precio_menus": "abc"}).status_code, 400
+        )
+        self.assertEqual(
+            self._post({"id": self.menu.id, "visible_en_carta": "si"}).status_code, 400
+        )
+        self.assertEqual(
+            self._post({"id": self.menu.id, "imagen_url": "no-es-url"}).status_code, 400
+        )
+
+    @_sin_storage_env()
+    def test_actualizacion_parcial_preserva_m2m_y_webhook(self):
+        self.client.force_login(self.admin)
+        platos_antes = list(self.menu.platos.values_list("id", flat=True))
+        self.assertTrue(platos_antes)
+
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            resp = self._post({
+                "id": self.menu.id,
+                "precio_menus": 3900,
+                "descripcion": "2 bao zi grandes",
+                "visible_en_carta": False,
+                "imagen_url": "",
+            })
+        self.assertEqual(resp.status_code, 200)
+        cuerpo = resp.json()
+        self.assertEqual(cuerpo["precio_menus"], 3900)
+        self.assertEqual(cuerpo["descripcion"], "2 bao zi grandes")
+        self.assertFalse(cuerpo["visible_en_carta"])
+        self.assertEqual(cuerpo["imagen_url"], "")
+        webhook.assert_called_once()
+
+        self.menu.refresh_from_db()
+        self.assertEqual(self.menu.precio_menus, 3900)
+        self.assertEqual(self.menu.descripcion, "2 bao zi grandes")
+        self.assertFalse(self.menu.visible_en_carta)
+        self.assertEqual(self.menu.imagen_url, "")
+        self.assertEqual(list(self.menu.platos.values_list("id", flat=True)), platos_antes)
+
+    @_sin_storage_env()
+    def test_combo_de_otro_tenant_devuelve_404(self):
+        ajeno = Menu.all_objects.get(restaurante=self.otro, nombre="Promo 2 Bao zi (Otro)")
+        self.client.force_login(self.admin)
+        resp = self._post({"id": ajeno.id, "precio_menus": 100})
+        self.assertEqual(resp.status_code, 404)
+        ajeno.refresh_from_db()
+        self.assertEqual(ajeno.precio_menus, 2500)
+
+
 class NotifyChatbotTests(TestCase):
     """El webhook nunca debe romper un guardado del POS."""
 

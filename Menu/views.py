@@ -12,6 +12,7 @@ from django.contrib import messages
 from django.utils import timezone
 import json
 import math
+import os
 import hashlib
 import re
 from .utils import imprimir_comanda
@@ -1683,8 +1684,31 @@ def crud(request):
         mesas = Mesa.objects.none()
 
     tab = request.GET.get('tab', 'carta')
+    if tab not in ('carta', 'carta_publica', 'mesas'):
+        tab = 'carta'
     if not salones_habilitado and tab == 'mesas':
         tab = 'carta'
+
+    # Pestaña "Carta y Fotos": solo platos/combos vivos (los archivados del POS
+    # no se publican, así que el dueño no debe ver ruido ni fotos huérfanas).
+    platos_carta_publica = []
+    menus_carta_publica = []
+    if tab == 'carta_publica':
+        platos_carta_publica = list(
+            Plato.objects.filter(restaurante=restaurante, activo=True)
+            .select_related('categoria')
+            .order_by('categoria__orden', 'categoria__nombre', 'nombre')
+        )
+        platos_carta_publica.sort(key=lambda p: (
+            p.categoria.orden if p.categoria_id else 999999,
+            _plato_sort_key(p),
+        ))
+        menus_carta_publica = list(
+            Menu.objects.filter(restaurante=restaurante, activo=True)
+            .order_by('grupo', 'orden', 'nombre')
+        )
+
+    public_menu_url = (os.environ.get('PUBLIC_MENU_URL', '') or '').strip() or 'https://menu.mainch.cl'
 
     return render(request, "Menu/crud.html", {
         "platos": platos, 
@@ -1693,6 +1717,9 @@ def crud(request):
         "insumos": insumos,
         "areas": areas,
         "mesas": mesas,
+        "platos_carta_publica": platos_carta_publica,
+        "menus_carta_publica": menus_carta_publica,
+        "public_menu_url": public_menu_url,
         "tab": tab,
         "restaurante": restaurante,
     })
@@ -2249,6 +2276,215 @@ def subir_imagen_plato(request):
 def subir_imagen_menu(request):
     """Sube la foto de un combo (`Menu`) a Supabase Storage y persiste su URL."""
     return _subir_imagen_entidad(request, Menu, 'menu_id', 'menu')
+
+
+def _parsear_monto_carta(raw):
+    """
+    Valida un monto CLP entrante en un payload JSON de edición rápida.
+
+    Returns:
+        tuple[Decimal | None, JsonResponse | None]: (monto, respuesta_de_error)
+    """
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str, Decimal)):
+        return None, JsonResponse(
+            {'success': False, 'message': 'El precio debe ser un número mayor o igual a 0.'},
+            status=400,
+        )
+    texto = str(raw).strip()
+    if not texto:
+        return None, JsonResponse(
+            {'success': False, 'message': 'El precio debe ser un número mayor o igual a 0.'},
+            status=400,
+        )
+    try:
+        monto = Decimal(texto)
+    except (InvalidOperation, ValueError, TypeError):
+        return None, JsonResponse(
+            {'success': False, 'message': 'El precio debe ser un número mayor o igual a 0.'},
+            status=400,
+        )
+    if not monto.is_finite() or monto < Decimal('0'):
+        return None, JsonResponse(
+            {'success': False, 'message': 'El precio debe ser un número mayor o igual a 0.'},
+            status=400,
+        )
+    return monto.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP), None
+
+
+def _parsear_payload_carta_rapida(request):
+    """
+    Decodifica y valida el payload JSON común de la edición rápida de carta.
+
+    Returns:
+        tuple[dict | None, JsonResponse | None]: (cambios, respuesta_de_error)
+    """
+    if request.method != 'POST':
+        return None, JsonResponse(
+            {'success': False, 'message': 'Método no permitido.'}, status=405
+        )
+
+    try:
+        data = json.loads(request.body or '{}')
+    except (TypeError, ValueError):
+        return None, JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
+    if not isinstance(data, dict):
+        return None, JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
+
+    cambios = {}
+
+    # Un monto presente en el payload SIEMPRE se valida: `None` o `""` explícitos
+    # no se interpretan como "campo omitido" (serían un precio vacío silencioso).
+    if 'valor' in data:
+        monto, error = _parsear_monto_carta(data.get('valor'))
+        if error is not None:
+            return None, error
+        cambios['monto'] = monto
+    elif 'precio_menus' in data:
+        monto, error = _parsear_monto_carta(data.get('precio_menus'))
+        if error is not None:
+            return None, error
+        cambios['monto'] = monto
+
+    if 'descripcion' in data:
+        descripcion = data.get('descripcion')
+        if descripcion is None:
+            descripcion = ''
+        if not isinstance(descripcion, str):
+            return None, JsonResponse(
+                {'success': False, 'message': 'La descripción debe ser texto.'}, status=400
+            )
+        cambios['descripcion'] = descripcion.strip()
+
+    if 'visible_en_carta' in data:
+        visible = data.get('visible_en_carta')
+        if not isinstance(visible, bool):
+            return None, JsonResponse(
+                {'success': False, 'message': 'El campo visible_en_carta debe ser booleano.'},
+                status=400,
+            )
+        cambios['visible_en_carta'] = visible
+
+    if 'imagen_url' in data:
+        imagen_valida, imagen_url = _validar_imagen_url(data.get('imagen_url'))
+        if not imagen_valida:
+            return None, JsonResponse(
+                {
+                    'success': False,
+                    'message': 'La URL de imagen debe comenzar con http:// o https:// y tener máximo 500 caracteres.',
+                },
+                status=400,
+            )
+        cambios['imagen_url'] = imagen_url
+
+    return cambios, None
+
+
+@admin_required
+def carta_rapida_plato(request):
+    """
+    Edición rápida (JSON) de un plato desde la pestaña "Carta y Fotos".
+
+    Acepta cualquier subconjunto de `valor`, `descripcion`, `visible_en_carta` e
+    `imagen_url`. El tenant SIEMPRE sale del contexto: un ID ajeno responde 404.
+    """
+    cambios, error = _parsear_payload_carta_rapida(request)
+    if error is not None:
+        return error
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+
+    try:
+        data = json.loads(request.body or '{}')
+    except (TypeError, ValueError):
+        return JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
+
+    plato_id, error = _parsear_id_positivo(data.get('id'))
+    if error is not None:
+        return JsonResponse({'success': False, 'message': 'ID de plato inválido.'}, status=400)
+
+    plato = get_object_or_404(Plato, id=plato_id, restaurante=restaurante)
+
+    campos = []
+    if 'monto' in cambios:
+        plato.valor = cambios['monto']
+        campos.append('valor')
+    if 'descripcion' in cambios:
+        plato.descripcion = cambios['descripcion']
+        campos.append('descripcion')
+    if 'visible_en_carta' in cambios:
+        plato.visible_en_carta = cambios['visible_en_carta']
+        campos.append('visible_en_carta')
+    if 'imagen_url' in cambios:
+        plato.imagen_url = cambios['imagen_url']
+        campos.append('imagen_url')
+
+    if campos:
+        plato.save(update_fields=campos)
+    notify_chatbot_menu_changed(restaurante)
+
+    return JsonResponse({
+        'success': True,
+        'id': plato.id,
+        'valor': int(plato.valor),
+        'descripcion': plato.descripcion,
+        'visible_en_carta': plato.visible_en_carta,
+        'imagen_url': plato.imagen_url,
+        'message': 'Cambios guardados en la carta.',
+    })
+
+
+@admin_required
+def carta_rapida_menu(request):
+    """
+    Edición rápida (JSON) de un combo desde la pestaña "Carta y Fotos".
+
+    Nunca toca la relación M2M `menu.platos`: solo precio, descripción,
+    visibilidad y foto.
+    """
+    cambios, error = _parsear_payload_carta_rapida(request)
+    if error is not None:
+        return error
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+
+    try:
+        data = json.loads(request.body or '{}')
+    except (TypeError, ValueError):
+        return JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
+
+    menu_id, error = _parsear_id_positivo(data.get('id'))
+    if error is not None:
+        return JsonResponse({'success': False, 'message': 'ID de menú inválido.'}, status=400)
+
+    menu = get_object_or_404(Menu, id=menu_id, restaurante=restaurante)
+
+    campos = []
+    if 'monto' in cambios:
+        menu.precio_menus = cambios['monto']
+        campos.append('precio_menus')
+    if 'descripcion' in cambios:
+        menu.descripcion = cambios['descripcion']
+        campos.append('descripcion')
+    if 'visible_en_carta' in cambios:
+        menu.visible_en_carta = cambios['visible_en_carta']
+        campos.append('visible_en_carta')
+    if 'imagen_url' in cambios:
+        menu.imagen_url = cambios['imagen_url']
+        campos.append('imagen_url')
+
+    if campos:
+        menu.save(update_fields=campos)
+    notify_chatbot_menu_changed(restaurante)
+
+    return JsonResponse({
+        'success': True,
+        'id': menu.id,
+        'precio_menus': int(menu.precio_menus),
+        'descripcion': menu.descripcion,
+        'visible_en_carta': menu.visible_en_carta,
+        'imagen_url': menu.imagen_url,
+        'message': 'Cambios guardados en la carta.',
+    })
 
 
 # -------------------- ANALISIS (DUEÑO / ADMIN) -----------------
