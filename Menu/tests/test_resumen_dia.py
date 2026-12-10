@@ -4,12 +4,14 @@ Pruebas del "Resumen del Día" (cierre de caja).
 Cubre estrictamente lo pedido por el usuario:
 1. Sin sesión de restaurante -> redirect a login_restaurante (sin fuga de datos).
 2. Un cajero NO staff accede (200) y ve el enlace en la navbar.
-3. Solo agrega órdenes Completadas de HOY del tenant activo, agrupadas por tipo
-   de pago (incluye merge de None/"" en "Sin especificar").
-4. Excluye En curso/Eliminada, fechas pasadas (incluso con ?fecha=) y otros tenants.
-5. La suma Decimal del desglose coincide exactamente con total_dia.
-6. Día vacío -> $0 y mensaje de estado vacío.
-7. CSS compilado presente y sin clases prohibidas en la plantilla.
+3. Solo agrega órdenes Completadas del día seleccionado del tenant activo,
+   agrupadas por tipo de pago (incluye merge de None/"" en "Sin especificar").
+4. Excluye En curso/Eliminada, otros días, otros tenants.
+5. `?fecha=YYYY-MM-DD` permite consultar días anteriores; fechas inválidas o
+   futuras caen limpiamente en HOY (nunca 500).
+6. La suma Decimal del desglose coincide exactamente con total_dia.
+7. Día vacío -> $0 y mensaje de estado vacío.
+8. CSS compilado presente y sin clases prohibidas en la plantilla.
 """
 from datetime import timedelta
 from decimal import Decimal
@@ -32,6 +34,7 @@ class ResumenDiaBaseTestCase(TestCase):
         )
         self.hoy = timezone.localdate()
         self.ayer = self.hoy - timedelta(days=1)
+        self.manana = self.hoy + timedelta(days=1)
 
         # Cajero de caja: sesión de restaurante, NO staff.
         self.cajero_user = User.objects.create_user(
@@ -129,14 +132,78 @@ class AgregacionResumenDiaTests(ResumenDiaBaseTestCase):
         self.assertEqual(desglose["Sin especificar"]["total"], Decimal("6000.00"))
         self.assertEqual(resp.context["total_dia"], Decimal("6000.00"))
 
-    def test_parametro_fecha_es_ignorado(self):
+    def test_get_sin_fecha_muestra_solo_hoy(self):
         self.crear_orden("Efectivo", "4000.00", fecha=self.ayer)
         self.crear_orden("Efectivo", "1500.00")
 
-        resp = self.client.get(self.url() + "?fecha=%s" % self.ayer.isoformat())
+        resp = self.client.get(self.url())
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertEqual(resp.context["total_dia"], Decimal("1500.00"))
         self.assertEqual(resp.context["cantidad_total"], 1)
+        self.assertEqual(resp.context["fecha_seleccionada"], self.hoy)
+        self.assertEqual(resp.context["fecha_hoy"], self.hoy)
+        self.assertTrue(resp.context["es_hoy"])
+        self.assertIsNone(resp.context["fecha_siguiente"])
+        self.assertEqual(resp.context["fecha_anterior"], self.ayer)
+
+    def test_consulta_dia_anterior_aislado_y_con_navegacion(self):
+        self.crear_orden("Efectivo", "4000.00", fecha=self.ayer)
+        self.crear_orden("Tarj. Débito", "6000.00", fecha=self.ayer)
+
+        # Ruido que NO debe sumarse al día anterior:
+        self.crear_orden("Efectivo", "1500.00")  # hoy
+        self.crear_orden("Efectivo", "99999.00", estado=Orden.ESTADO_EN_CURSO,
+                         fecha=self.ayer)
+        self.crear_orden("Efectivo", "88888.00", estado=Orden.ESTADO_ELIMINADA,
+                         fecha=self.ayer)
+        self.crear_orden("Efectivo", "77777.00", tenant=self.otro, fecha=self.ayer)
+
+        resp = self.client.get(self.url() + "?fecha=%s" % self.ayer.isoformat())
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.context["fecha_seleccionada"], self.ayer)
+        self.assertFalse(resp.context["es_hoy"])
+        self.assertEqual(resp.context["fecha_siguiente"], self.hoy)
+        self.assertEqual(resp.context["fecha_anterior"], self.ayer - timedelta(days=1))
+
+        desglose = {f["tipo_pago"]: f for f in resp.context["desglose_pagos"]}
+        self.assertEqual(set(desglose), {"Efectivo", "Tarj. Débito"})
+        self.assertEqual(desglose["Efectivo"]["cantidad"], 1)
+        self.assertEqual(desglose["Efectivo"]["total"], Decimal("4000.00"))
+        self.assertEqual(resp.context["cantidad_total"], 2)
+        self.assertEqual(resp.context["total_dia"], Decimal("10000.00"))
+
+        # Navegación pura HTML: día anterior, siguiente y acceso rápido a Hoy.
+        self.assertContains(resp, "?fecha=%s" % (self.ayer - timedelta(days=1)).isoformat())
+        self.assertContains(resp, "?fecha=%s" % self.hoy.isoformat())
+        self.assertContains(resp, self.url())
+        self.assertContains(resp, "Hoy")
+        self.assertContains(resp, self.ayer.strftime("%d/%m/%Y"))
+
+    def test_fecha_invalida_cae_en_hoy(self):
+        self.crear_orden("Efectivo", "2500.00")
+        resp = self.client.get(self.url() + "?fecha=no-es-fecha")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.context["fecha_seleccionada"], self.hoy)
+        self.assertTrue(resp.context["es_hoy"])
+        self.assertEqual(resp.context["total_dia"], Decimal("2500.00"))
+
+    def test_fecha_futura_se_recorta_a_hoy(self):
+        self.crear_orden("Efectivo", "2500.00")
+        resp = self.client.get(self.url() + "?fecha=%s" % self.manana.isoformat())
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.context["fecha_seleccionada"], self.hoy)
+        self.assertTrue(resp.context["es_hoy"])
+        self.assertIsNone(resp.context["fecha_siguiente"])
+        self.assertEqual(resp.context["total_dia"], Decimal("2500.00"))
+
+    def test_dia_anterior_sin_ventas_muestra_cero(self):
+        self.crear_orden("Efectivo", "2500.00")
+        resp = self.client.get(self.url() + "?fecha=%s" % self.ayer.isoformat())
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.context["total_dia"], Decimal("0.00"))
+        self.assertEqual(resp.context["desglose_pagos"], [])
+        self.assertContains(resp, "No hay ventas completadas para el %s."
+                            % self.ayer.strftime("%d/%m/%Y"))
 
     def test_suma_decimal_del_desglose_igual_al_total_dia(self):
         for tipo, monto in [
@@ -170,7 +237,8 @@ class AgregacionResumenDiaTests(ResumenDiaBaseTestCase):
         self.assertEqual(resp.context["cantidad_total"], 0)
         self.assertEqual(resp.context["desglose_pagos"], [])
         self.assertContains(resp, "$0")
-        self.assertContains(resp, "Aún no hay ventas completadas hoy.")
+        self.assertContains(resp, "No hay ventas completadas para el %s"
+                            % self.hoy.strftime("%d/%m/%Y"))
 
 
 class EstilosResumenDiaTests(TestCase):
@@ -228,6 +296,15 @@ class EstilosResumenDiaTests(TestCase):
             "py-5",
             "border-t",
             "pt-3",
+            "mb-4",
+            "mt-3",
+            "w-full",
+            "flex-1",
+            "block",
+            "text-slate-800",
+            "border-slate-300",
+            "cursor-pointer",
+            "hover:bg-slate-100".replace(":", "\\:"),
         ]:
             with self.subTest(clase=clase):
                 self.assertIn(f".{clase}", css)

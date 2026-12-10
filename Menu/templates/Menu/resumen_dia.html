@@ -8,13 +8,47 @@
     <div class="flex items-center justify-between mb-4">
         <div>
             <h1 class="text-2xl font-black text-slate-900">Resumen de Ventas del Día</h1>
-            <p class="text-sm text-slate-500 mt-1">{{ fecha_hoy|date:"d/m/Y" }}</p>
+            <p class="text-sm text-slate-500 mt-1">{{ fecha_seleccionada|date:"d/m/Y" }}</p>
         </div>
-        <a href=""
+        <a href="?fecha={{ fecha_seleccionada|date:'Y-m-d' }}"
            class="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition">
             <i data-lucide="refresh-cw" class="w-5 h-5"></i>
             <span>Actualizar</span>
         </a>
+    </div>
+
+    <!-- Navegación de fecha (HTML puro, sin JS) -->
+    <div class="bg-white border border-slate-200 rounded-xl shadow-sm p-6 mb-4">
+        <form method="get" class="flex items-center gap-2">
+            <input type="date" name="fecha"
+                   value="{{ fecha_seleccionada|date:'Y-m-d' }}"
+                   max="{{ fecha_hoy|date:'Y-m-d' }}"
+                   class="block w-full flex-1 px-3 py-2 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg">
+            <button type="submit"
+                    class="inline-flex items-center px-3 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition cursor-pointer">
+                Ver
+            </button>
+        </form>
+        <div class="flex items-center justify-between gap-2 mt-3">
+            <a href="?fecha={{ fecha_anterior|date:'Y-m-d' }}"
+               class="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition">
+                ← Día anterior
+            </a>
+            <div class="flex items-center gap-2">
+                {% if not es_hoy %}
+                <a href="{{ url_resumen_dia }}"
+                   class="inline-flex items-center px-3 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition">
+                    Hoy
+                </a>
+                {% endif %}
+                {% if fecha_siguiente %}
+                <a href="?fecha={{ fecha_siguiente|date:'Y-m-d' }}"
+                   class="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition">
+                    Día siguiente →
+                </a>
+                {% endif %}
+            </div>
+        </div>
     </div>
 
     <!-- Total del día -->
@@ -48,7 +82,7 @@
         {% else %}
         <div class="text-center py-5">
             <i data-lucide="receipt" class="w-5 h-5 mx-auto text-slate-400"></i>
-            <p class="text-sm text-slate-500 mt-2">Aún no hay ventas completadas hoy.</p>
+            <p class="text-sm text-slate-500 mt-2">No hay ventas completadas para el {{ fecha_seleccionada|date:'d/m/Y' }}.</p>
         </div>
         {% endif %}
     </div>

@@ -4258,17 +4258,34 @@ def configuracion_general_view(request, slug=None):
 @restaurante_session_required
 def resumen_dia(request):
     """
-    Display minimalista de cierre de caja: ventas completadas de HOY agregadas
-    por tipo de pago. Sin filtros de fecha (la caja solo ve el día en curso) y
-    estrictamente aislado al tenant de la sesión (Sección 2.A AGENTS.md).
+    Display minimalista de cierre de caja: ventas completadas agregadas por tipo
+    de pago para el día seleccionado (por defecto HOY, consultable hacia atrás
+    vía `?fecha=YYYY-MM-DD`). Estrictamente aislado al tenant de la sesión
+    (Sección 2.A AGENTS.md): el tenant jamás proviene del cliente.
     """
     restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
     hoy = timezone.localdate()
 
-    # Una sola consulta: agrupa por tipo de pago las órdenes completadas de hoy.
+    # Fecha seleccionada: parseo defensivo (nunca 500) y sin fechas futuras.
+    fecha_param = (request.GET.get('fecha') or '').strip()
+    fecha_seleccionada = hoy
+    if fecha_param:
+        try:
+            fecha_seleccionada = datetime.strptime(fecha_param, '%Y-%m-%d').date()
+        except (ValueError, TypeError):
+            fecha_seleccionada = hoy
+        if fecha_seleccionada > hoy:
+            fecha_seleccionada = hoy
+    es_hoy = fecha_seleccionada == hoy
+
+    # Una sola consulta: agrupa por tipo de pago las órdenes completadas del día.
     filas = (
         Orden.objects
-        .filter(restaurante=restaurante, fecha=hoy, estado=Orden.ESTADO_COMPLETADA)
+        .filter(
+            restaurante=restaurante,
+            fecha=fecha_seleccionada,
+            estado=Orden.ESTADO_COMPLETADA,
+        )
         .values('tipo_pago')
         .annotate(
             cantidad=Count('id'),
@@ -4312,6 +4329,12 @@ def resumen_dia(request):
     return render(request, "Menu/resumen_dia.html", {
         "restaurante": restaurante,
         "fecha_hoy": hoy,
+        "fecha_seleccionada": fecha_seleccionada,
+        "es_hoy": es_hoy,
+        "fecha_anterior": fecha_seleccionada - timedelta(days=1),
+        "fecha_siguiente": (
+            fecha_seleccionada + timedelta(days=1) if fecha_seleccionada < hoy else None
+        ),
         "desglose_pagos": desglose_pagos,
         "total_dia": total_dia.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
         "cantidad_total": cantidad_total,
