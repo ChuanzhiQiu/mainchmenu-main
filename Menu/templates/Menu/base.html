@@ -464,7 +464,36 @@
                 return out;
             },
 
-            buildEscPosFromData(datos) {
+            // ---- Gaveta de dinero (cajón RJ11) via ESC/POS `ESC p m t1 t2` ----
+            // Config local POR EQUIPO (cada caja puede tener su propia impresora/gaveta).
+            getDrawerConfig() {
+                const habilitada = localStorage.getItem("mainch_abrir_gaveta") !== "0";
+                const pinCrudo = (localStorage.getItem("mainch_gaveta_pin") || "pin2").toLowerCase();
+                const pin = ["pin2", "pin5", "ambos"].indexOf(pinCrudo) !== -1 ? pinCrudo : "pin2";
+                return { enabled: habilitada, pin: pin };
+            },
+
+            // Pulso estándar ESC/POS: ESC p m t1 t2 (t1=100ms ON, t2=500ms OFF).
+            // m=0 -> Pin 2 (gaveta 1), m=1 -> Pin 5 (gaveta 2).
+            buildDrawerKickBytes(pin = null) {
+                const ESC = 0x1B;
+                const CMD_P = 0x70;
+                const T1 = 0x32;
+                const T2 = 0xFA;
+                const pin2 = [ESC, CMD_P, 0x00, T1, T2];
+                const pin5 = [ESC, CMD_P, 0x01, T1, T2];
+
+                const objetivo = (pin || this.getDrawerConfig().pin || "pin2").toLowerCase();
+                if (objetivo === "ambos") {
+                    return new Uint8Array(pin2.concat(pin5));
+                }
+                if (objetivo === "pin5") {
+                    return new Uint8Array(pin5);
+                }
+                return new Uint8Array(pin2);
+            },
+
+            buildEscPosFromData(datos, options = {}) {
                 const encode = (s) => this.encodeEscPos(s);
                 const ESC = 0x1B;
                 const GS = 0x1D;
@@ -514,9 +543,78 @@
                 // Corte
                 bytes.push(ESC, 0x61, 0x01);
                 bytes.push(...encode("\n\n\n\n"));
+
+                // Pulso de apertura de gaveta: se envía con el cabezal ya inactivo
+                // (después del texto y el avance de papel) y ANTES del corte, para
+                // que las impresoras sin autocortador también lo ejecuten.
+                const abrirGaveta = options.openDrawer !== undefined
+                    ? Boolean(options.openDrawer)
+                    : this.getDrawerConfig().enabled;
+                if (abrirGaveta) {
+                    bytes.push(...this.buildDrawerKickBytes(options.drawerPin));
+                }
+
                 bytes.push(GS, 0x56, 0x42, 0x00);
 
                 return new Uint8Array(bytes);
+            },
+
+            // Apertura manual de la gaveta (botón de prueba): reset + pulso, sin papel.
+            // Cascada de motores: Puente Local -> WebUSB -> Web Serial.
+            async openCashDrawer(pin = null) {
+                const payload = new Uint8Array([0x1B, 0x40].concat(Array.from(this.buildDrawerKickBytes(pin))));
+
+                // Motor 0: Puente Local Windows (spooler RAW).
+                if (localStorage.getItem("mainch_local_agent_enabled") !== "0") {
+                    try {
+                        const response = await this.printRawViaLocalAgent(payload);
+                        return { engine: "local_agent", response: response };
+                    } catch (e) {
+                        console.warn("Gaveta: puente local no disponible, se intentan los motores del navegador:", e);
+                    }
+                }
+
+                // Motor 1: WebUSB directo.
+                try {
+                    const device = await this.getDevice();
+                    if (device) {
+                        await this.connect(device);
+                        const iface = device.configuration.interfaces[0];
+                        const outEndpoint = iface.alternate.endpoints.find(e => e.direction === 'out');
+                        if (!outEndpoint) {
+                            throw new Error("No se encontró endpoint de salida USB en la impresora.");
+                        }
+                        await device.transferOut(outEndpoint.endpointNumber, payload);
+                        return { engine: "webusb" };
+                    }
+                } catch (e) {
+                    console.warn("Gaveta: WebUSB no disponible:", e);
+                }
+
+                // Motor 2: Web Serial / COM.
+                if (navigator.serial) {
+                    try {
+                        const ports = await navigator.serial.getPorts();
+                        if (ports.length) {
+                            const port = ports[0];
+                            if (!port.writable) {
+                                await port.open({ baudRate: 9600 });
+                            }
+                            const writer = port.writable.getWriter();
+                            try {
+                                await writer.write(payload);
+                                await writer.ready;
+                            } finally {
+                                writer.releaseLock();
+                            }
+                            return { engine: "serial" };
+                        }
+                    } catch (e) {
+                        console.warn("Gaveta: Web Serial no disponible:", e);
+                    }
+                }
+
+                throw new Error("No hay puente local ni impresora ESC/POS conectada para abrir la caja.");
             },
 
             // Obtiene los datos de impresión de una orden (filtrados por tenant en backend).

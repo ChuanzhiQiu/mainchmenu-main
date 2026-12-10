@@ -7,6 +7,8 @@ HTTP: CORS/PNA, health, listado de impresoras y envío de bytes ESC/POS.
 import base64
 import importlib.util
 import json
+import shutil
+import subprocess
 import threading
 import unittest
 import urllib.error
@@ -113,6 +115,52 @@ class MainchPrintAgentTests(SimpleTestCase):
         self.assertEqual(self.server.last_print_job["bytes"], raw_bytes)
         self.assertEqual(self.server.last_print_job["printer"], "EPSON TM-T20III")
 
+    def test_print_preserves_drawer_kick_pin2_bytes(self):
+        """El pulso ESC p del Pin 2 debe llegar intacto al spooler (modo RAW).
+
+        El Puente Local escribe en el spooler de Windows en modo "RAW": cualquier
+        byte reescrito o descartado aqui rompe la apertura de la gaveta, porque el
+        driver nunca ve el flujo ESC/POS para aplicarlo por su cuenta.
+        """
+        self.server.last_print_job = None
+        pulso_pin2 = b"\x1b\x70\x00\x32\xfa"
+        raw_bytes = b"\x1b@\x1bt\x02COMANDA #1\n\n\n\n" + pulso_pin2 + b"\x1dV\x42\x00"
+
+        status, _, raw = self._request(
+            "/print",
+            method="POST",
+            body={"printer": "EPSON TM-T20III", "raw_base64": base64.b64encode(raw_bytes).decode("ascii")},
+        )
+
+        self.assertEqual(status, 200)
+        self.assertIs(json.loads(raw)["success"], True)
+        enviado = self.server.last_print_job["bytes"]
+        self.assertEqual(enviado, raw_bytes)
+        self.assertIn(pulso_pin2, enviado)
+        # Orden correcto: pulso despues del texto y antes del corte.
+        self.assertLess(enviado.index(pulso_pin2), enviado.index(b"\x1dV\x42\x00"))
+
+    def test_print_preserves_drawer_kick_pin5_and_dual_pulse(self):
+        self.server.last_print_job = None
+        pulso_pin5 = b"\x1b\x70\x01\x32\xfa"
+        raw_bytes = b"\x1b@\x1b\x70\x01\x32\xfa\x1dV\x42\x00"
+        self._request(
+            "/print",
+            method="POST",
+            body={"raw_base64": base64.b64encode(raw_bytes).decode("ascii")},
+        )
+        self.assertEqual(self.server.last_print_job["bytes"], raw_bytes)
+        self.assertIn(pulso_pin5, self.server.last_print_job["bytes"])
+
+        self.server.last_print_job = None
+        dual = b"\x1b@\x1b\x70\x00\x32\xfa\x1b\x70\x01\x32\xfa\x1dV\x42\x00"
+        self._request(
+            "/print",
+            method="POST",
+            body={"raw_base64": base64.b64encode(dual).decode("ascii")},
+        )
+        self.assertEqual(self.server.last_print_job["bytes"], dual)
+
     def test_print_rejects_missing_base64(self):
         status, _, raw = self._request("/print", method="POST", body={"printer": "X"})
 
@@ -144,6 +192,51 @@ class MainchPrintAgentTests(SimpleTestCase):
 
         self.assertEqual(status, 400)
         self.assertIs(json.loads(body)["success"], False)
+
+
+class CashDrawerFrontendTests(SimpleTestCase):
+    """Regresion de la apertura automatica de gaveta desde el POS.
+
+    El arnes de Node ejecuta el JS real de los templates (no una copia) y verifica
+    los bytes ESC p y su posicion relativa al corte. Si `node` no esta instalado,
+    la ejecucion se omite pero las aserciones estaticas sobre el HTML siguen vigentes.
+    """
+
+    BASE_DIR = Path(settings.BASE_DIR)
+    HARNESS = BASE_DIR / "Menu" / "tests" / "js" / "print_drawer_escpos_test.js"
+    BASE_HTML = BASE_DIR / "Menu" / "templates" / "Menu" / "base.html"
+    CONFIG_HTML = BASE_DIR / "Menu" / "templates" / "Menu" / "configuracion.html"
+
+    def test_base_html_builds_standard_escpos_drawer_pulse(self):
+        html = self.BASE_HTML.read_text(encoding="utf-8")
+        self.assertIn("buildDrawerKickBytes", html)
+        self.assertIn("getDrawerConfig", html)
+        self.assertIn("openCashDrawer", html)
+        self.assertIn("CMD_P = 0x70", html)
+        self.assertIn('localStorage.getItem("mainch_abrir_gaveta") !== "0"', html)
+
+    def test_configuracion_html_has_cash_drawer_controls(self):
+        html = self.CONFIG_HTML.read_text(encoding="utf-8")
+        for elemento in ("cfg-abrir-gaveta", "select-gaveta-pin", "btn-test-abrir-gaveta"):
+            self.assertIn(f'id="{elemento}"', html, f"Falta el control #{elemento} de gaveta")
+        self.assertIn("inicializarGavetaDinero", html)
+        for valor in ('value="pin2"', 'value="pin5"', 'value="ambos"'):
+            self.assertIn(valor, html)
+
+    def test_js_harness_passes(self):
+        if not shutil.which("node"):
+            self.skipTest("node no esta en PATH: se omite el arnes de gaveta ESC/POS")
+        self.assertTrue(self.HARNESS.exists(), f"Falta el arnes {self.HARNESS}")
+
+        proc = subprocess.run(
+            [shutil.which("node"), str(self.HARNESS)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=str(self.BASE_DIR),
+        )
+        self.assertEqual(proc.returncode, 0, f"Arnes de gaveta fallo:\n{proc.stdout[-3000:]}\n{proc.stderr[-3000:]}")
+        self.assertIn("pruebas OK", proc.stdout)
 
 
 if __name__ == "__main__":  # pragma: no cover

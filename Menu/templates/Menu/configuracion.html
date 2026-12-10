@@ -211,6 +211,44 @@
                         como <strong>Motor 0</strong>: impresión instantánea antes de intentar WebUSB, Web Serial o el iframe.
                         La impresora elegida se guarda solo en este equipo.
                     </p>
+
+                    <!-- Gaveta de dinero (pulso ESC/POS al conector RJ11) -->
+                    <div class="border-t border-slate-200 pt-4 space-y-3">
+                        <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                            <i data-lucide="inbox" class="w-4 h-4 text-emerald-600"></i>
+                            <span>Gaveta de Dinero (Caja Registradora)</span>
+                        </h3>
+
+                        <label for="cfg-abrir-gaveta" class="flex items-start gap-3 cursor-pointer">
+                            <input type="checkbox" id="cfg-abrir-gaveta"
+                                   class="mt-0.5 w-4 h-4 text-emerald-600 border-slate-300 rounded focus:ring-emerald-500">
+                            <span>
+                                <span class="block text-sm font-semibold text-slate-800">Abrir caja automáticamente al imprimir</span>
+                                <span class="block text-[11px] text-slate-500">Envía pulso ESC/POS al conector RJ11 en cada impresión (Puente Local, WebUSB o Serial).</span>
+                            </span>
+                        </label>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 md:items-end">
+                            <div class="md:col-span-2">
+                                <label for="select-gaveta-pin" class="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">
+                                    Pin RJ11 de la Gaveta
+                                </label>
+                                <select id="select-gaveta-pin"
+                                        class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+                                    <option value="pin2">Pin 2 (Estándar / Gaveta 1)</option>
+                                    <option value="pin5">Pin 5 (Alternativo / Gaveta 2)</option>
+                                    <option value="ambos">Ambos (Pin 2 + Pin 5)</option>
+                                </select>
+                            </div>
+                            <div class="flex flex-wrap gap-2">
+                                <button type="button" id="btn-test-abrir-gaveta"
+                                        class="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition disabled:opacity-50">
+                                    <i data-lucide="inbox" class="w-3.5 h-3.5"></i>
+                                    <span>Abrir Caja (Prueba)</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Configuración de Impresión ESC/POS y WebUSB -->
@@ -562,7 +600,68 @@
         }
         actualizarModoImpresionUI();
         inicializarPuenteLocal();
+        inicializarGavetaDinero();
     });
+
+    // 2.a.b Gaveta de dinero: configuración local del equipo (independiente del Puente Local,
+    // de modo que también aplica a quienes imprimen por WebUSB o Web Serial).
+    function inicializarGavetaDinero() {
+        const check = document.getElementById("cfg-abrir-gaveta");
+        const selectPin = document.getElementById("select-gaveta-pin");
+        const btnTest = document.getElementById("btn-test-abrir-gaveta");
+
+        if (check) {
+            check.checked = localStorage.getItem("mainch_abrir_gaveta") !== "0";
+            check.addEventListener("change", () => {
+                localStorage.setItem("mainch_abrir_gaveta", check.checked ? "1" : "0");
+                if (window.showToast) {
+                    window.showToast(
+                        check.checked
+                            ? "La gaveta se abrirá automáticamente en cada impresión."
+                            : "Apertura automática de gaveta desactivada.",
+                        "info",
+                        3000
+                    );
+                }
+            });
+        }
+
+        if (selectPin) {
+            const guardado = (localStorage.getItem("mainch_gaveta_pin") || "pin2").toLowerCase();
+            selectPin.value = ["pin2", "pin5", "ambos"].indexOf(guardado) !== -1 ? guardado : "pin2";
+            selectPin.addEventListener("change", () => {
+                localStorage.setItem("mainch_gaveta_pin", selectPin.value);
+                if (window.showToast) {
+                    window.showToast(`Pin de gaveta configurado: ${selectPin.value}.`, "info", 3000);
+                }
+            });
+        }
+
+        if (btnTest) {
+            btnTest.addEventListener("click", async () => {
+                if (!window.MainchDirectPrint) {
+                    if (window.showToast) window.showToast("Servicio de impresión no cargado en esta página.", "error");
+                    return;
+                }
+                try {
+                    btnTest.disabled = true;
+                    const pin = selectPin ? selectPin.value : null;
+                    const resultado = await window.MainchDirectPrint.openCashDrawer(pin);
+                    if (window.showToast) {
+                        const motor = resultado && resultado.engine === "local_agent"
+                            ? "Puente Local"
+                            : (resultado && resultado.engine === "serial" ? "Web Serial" : "WebUSB");
+                        window.showToast(`¡Pulso de apertura enviado! (${motor})`, "success", 4000);
+                    }
+                } catch (err) {
+                    console.error("Fallo al abrir la gaveta:", err);
+                    if (window.showToast) window.showToast("Fallo al abrir la gaveta: " + err.message, "error", 6000);
+                } finally {
+                    btnTest.disabled = false;
+                }
+            });
+        }
+    }
 
     // 2.b Puente Local Windows (MainchPrintAgent en 127.0.0.1:9100)
     function actualizarBadgePuenteLocal(conectado, detalle) {
@@ -951,7 +1050,12 @@
 
     // 5. Generador de Comandos ESC/POS Básicos en Javascript
     function generarEscPosTicket(datos) {
+        // Usa el encoder CP850 del servicio global (español correcto en térmicas ESC/POS)
+        // y cae a TextEncoder si por algún motivo no está disponible.
         const encoder = new TextEncoder();
+        const encode = (s) => (window.MainchDirectPrint && window.MainchDirectPrint.encodeEscPos)
+            ? window.MainchDirectPrint.encodeEscPos(s)
+            : Array.from(encoder.encode(String(s || "")));
         const ESC = 0x1B;
         const GS = 0x1D;
 
@@ -960,51 +1064,60 @@
         // Inicializar impresora: ESC @
         bytes.push(ESC, 0x40);
 
+        // Codepage PC850 (Multilingual / Español): ESC t 2
+        bytes.push(ESC, 0x74, 0x02);
+
         // Alinear al centro: ESC a 1
         bytes.push(ESC, 0x61, 0x01);
 
         // Negrita encendida: ESC E 1
         bytes.push(ESC, 0x45, 0x01);
-        bytes.push(...encoder.encode(`${datos.restaurante_nombre || "MAINCH"}\n`));
+        bytes.push(...encode(`${datos.restaurante_nombre || "MAINCH"}\n`));
         bytes.push(ESC, 0x45, 0x00); // Negrita apagada
 
-        bytes.push(...encoder.encode(`COMANDA #${datos.orden_id || "TEST"}\n`));
-        bytes.push(...encoder.encode(`${datos.fecha || new Date().toLocaleString()}\n`));
-        bytes.push(...encoder.encode("--------------------------------\n"));
+        bytes.push(...encode(`COMANDA #${datos.orden_id || "TEST"}\n`));
+        bytes.push(...encode(`${datos.fecha || new Date().toLocaleString()}\n`));
+        bytes.push(...encode("--------------------------------\n"));
 
         // Alinear a la izquierda: ESC a 0
         bytes.push(ESC, 0x61, 0x00);
 
         if (datos.cliente) {
-            bytes.push(...encoder.encode(`Cliente: ${datos.cliente}\n`));
+            bytes.push(...encode(`Cliente: ${datos.cliente}\n`));
         }
         if (datos.mesa) {
-            bytes.push(...encoder.encode(`Mesa: ${datos.mesa}\n`));
+            bytes.push(...encode(`Mesa: ${datos.mesa}\n`));
         }
-        bytes.push(...encoder.encode(`Tipo: ${datos.tipo_servicio || "Mostrador"}\n`));
-        bytes.push(...encoder.encode("--------------------------------\n"));
+        bytes.push(...encode(`Tipo: ${datos.tipo_servicio || "Mostrador"}\n`));
+        bytes.push(...encode("--------------------------------\n"));
 
         // Items
         if (datos.items && datos.items.length > 0) {
             for (const item of datos.items) {
                 const linea = `${item.cantidad}x ${item.nombre}`.padEnd(24).substring(0, 24) +
                               ` $${Math.round(item.subtotal || 0).toLocaleString('es-CL')}\n`;
-                bytes.push(...encoder.encode(linea));
+                bytes.push(...encode(linea));
             }
         } else {
-            bytes.push(...encoder.encode("1x Ticket de Prueba de Impresora\n"));
+            bytes.push(...encode("1x Ticket de Prueba de Impresora\n"));
         }
 
-        bytes.push(...encoder.encode("--------------------------------\n"));
+        bytes.push(...encode("--------------------------------\n"));
         // Alinear a la derecha: ESC a 2
         bytes.push(ESC, 0x61, 0x02);
         bytes.push(ESC, 0x45, 0x01);
-        bytes.push(...encoder.encode(`TOTAL: $${Math.round(datos.total || 0).toLocaleString('es-CL')}\n`));
+        bytes.push(...encode(`TOTAL: $${Math.round(datos.total || 0).toLocaleString('es-CL')}\n`));
         bytes.push(ESC, 0x45, 0x00);
 
         // Alinear al centro: ESC a 1
         bytes.push(ESC, 0x61, 0x01);
-        bytes.push(...encoder.encode("\n¡Gracias por su preferencia!\n\n\n\n"));
+        bytes.push(...encode("\n¡Gracias por su preferencia!\n\n\n\n"));
+
+        // Pulso de gaveta: el ticket de prueba también verifica la apertura automática.
+        if (window.MainchDirectPrint && window.MainchDirectPrint.buildDrawerKickBytes
+            && window.MainchDirectPrint.getDrawerConfig().enabled) {
+            bytes.push(...window.MainchDirectPrint.buildDrawerKickBytes());
+        }
 
         // Cortar papel: GS V 66 0
         bytes.push(GS, 0x56, 0x42, 0x00);
