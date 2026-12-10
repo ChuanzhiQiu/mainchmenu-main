@@ -5,7 +5,9 @@ Cubren:
 1. Defaults y campos nuevos en `Categoria`, `Plato` y `Menu`.
 2. El backfill de datos `0036_backfill_carta_publica` sobre datos realistas de
    un tenant (grupos, visibilidad, descripciones curadas y combos).
-3. Idempotencia del backfill al re-ejecutarse.
+3. La migración `0037_bebidas_en_carta_publica`: bebidas publicadas, sección
+   "Colaciones y Extras" y limpieza del placeholder legacy.
+4. Idempotencia de ambos backfills al re-ejecutarse.
 """
 
 from importlib import import_module
@@ -16,6 +18,9 @@ from Menu.models import Categoria, Menu, Plato, Restaurante
 
 backfill = import_module('Menu.migrations.0036_backfill_carta_publica')
 FORWARD = backfill.forward
+bebidas_migration = import_module('Menu.migrations.0037_bebidas_en_carta_publica')
+FORWARD_BEBIDAS = bebidas_migration.forward
+PLACEHOLDER_LEGACY = 'Migrado desde base legacy.'
 
 
 class PublicMenuSchemaTests(TestCase):
@@ -104,6 +109,7 @@ class BackfillCartaPublicaTests(TestCase):
             ('Bao zi (pollo, cerdo o vegetariano)', 'Desayunos', True, ''),
             # Insumos / extras de POS que NO deben publicarse.
             ('Bebida Lata', 'Bebidas', True, ''),
+            ('Jugo Natural', 'Bebidas', True, PLACEHOLDER_LEGACY),
             ('Salsa', 'Extras', True, ''),
             ('Vaso Plástico', 'Extras', True, ''),
             ('Menú Junaeb', 'Extras', True, ''),
@@ -160,9 +166,10 @@ class BackfillCartaPublicaTests(TestCase):
             self.assertEqual(
                 Categoria.objects.get(restaurante=restaurante, nombre='Bebidas').grupo,
                 "Otros",
+                msg="0036 deja Bebidas en 'Otros'; 0037 lo corrige.",
             )
 
-    def test_backfill_oculta_bebidas_extras_pos_y_consome(self):
+    def test_backfill_0036_oculta_bebidas_extras_pos_y_consome(self):
         self._run_forward()
         ocultos = ('Bebida Lata', 'Salsa', 'Vaso Plástico', 'Menú Junaeb', 'Extra', 'Consomé de Pollo')
         for restaurante in (self.tenant, self.otro_tenant):
@@ -316,3 +323,142 @@ class BackfillCartaPublicaTests(TestCase):
         )
         for plato in Plato.all_objects.filter(restaurante=self.tenant):
             self.assertEqual(plato.restaurante_id, self.tenant.id)
+
+
+class BebidasEnCartaPublicaTests(TestCase):
+    """Migración `0037`: bebidas publicadas y placeholder legacy limpiado."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tenant = Restaurante.objects.create(nombre="Mainch Bebidas", slug="mainch-bebidas")
+        cls.otro_tenant = Restaurante.objects.create(
+            nombre="Otro Bebidas", slug="otro-tenant-bebidas"
+        )
+
+    def _crear_catalogo(self, restaurante):
+        bebidas = Categoria.objects.create(
+            restaurante=restaurante, nombre="Bebidas", grupo="Otros"
+        )
+        colaciones = Categoria.objects.create(
+            restaurante=restaurante, nombre="Colaciones", grupo="Colaciones y Extras"
+        )
+        extras = Categoria.objects.create(
+            restaurante=restaurante, nombre="Extras", grupo="Colaciones y Extras"
+        )
+
+        # Bebidas vendibles: se publican.
+        Plato.objects.create(
+            restaurante=restaurante, nombre="Bebida Lata", valor=1200,
+            categoria=bebidas, descripcion=PLACEHOLDER_LEGACY,
+        )
+        Plato.objects.create(
+            restaurante=restaurante, nombre="Jugo Natural", valor=1500, categoria=bebidas,
+        )
+        # Bebida archivada: conserva `activo=False` aunque sea de "Bebidas".
+        Plato.objects.create(
+            restaurante=restaurante, nombre="Bebida Descontinuada", valor=1000,
+            categoria=bebidas, activo=False, visible_en_carta=False,
+        )
+        # Descripción real del dueño con texto parecido: NO se toca.
+        Plato.objects.create(
+            restaurante=restaurante, nombre="Arroz Chaufán", valor=2500,
+            categoria=colaciones, visible_en_carta=False,
+            descripcion="Migrado desde base legacy. Con arroz y huevo",
+        )
+        # Descripción real completamente distinta: NO se toca.
+        Plato.objects.create(
+            restaurante=restaurante, nombre="Salsa", valor=300, categoria=extras,
+            visible_en_carta=False, descripcion="Salsa de soya",
+        )
+
+    def setUp(self):
+        self._crear_catalogo(self.tenant)
+        self._crear_catalogo(self.otro_tenant)
+
+    def _run(self):
+        FORWARD_BEBIDAS(import_module('django.apps').apps, None)
+
+    def test_publica_bebidas_y_mueve_grupo(self):
+        self._run()
+        for restaurante in (self.tenant, self.otro_tenant):
+            self.assertEqual(
+                Categoria.objects.get(restaurante=restaurante, nombre="Bebidas").grupo,
+                "Colaciones y Extras",
+            )
+            for nombre in ("Bebida Lata", "Jugo Natural"):
+                self.assertTrue(
+                    Plato.objects.get(restaurante=restaurante, nombre=nombre).visible_en_carta,
+                    msg=f"'{nombre}' debe publicarse en la carta.",
+                )
+            # Archivadas: no se reactivan ni se publican.
+            descontinuada = Plato.objects.get(
+                restaurante=restaurante, nombre="Bebida Descontinuada"
+            )
+            self.assertFalse(descontinuada.activo)
+            self.assertFalse(descontinuada.visible_en_carta)
+
+    def test_limpia_placeholder_legacy_sin_tocar_descripciones_reales(self):
+        self._run()
+        for restaurante in (self.tenant, self.otro_tenant):
+            self.assertEqual(
+                Plato.objects.get(restaurante=restaurante, nombre="Bebida Lata").descripcion,
+                "",
+            )
+            self.assertEqual(
+                Plato.objects.get(
+                    restaurante=restaurante, nombre="Arroz Chaufán"
+                ).descripcion,
+                "Migrado desde base legacy. Con arroz y huevo",
+                msg="Una descripción real nunca se borra.",
+            )
+            self.assertEqual(
+                Plato.objects.get(restaurante=restaurante, nombre="Salsa").descripcion,
+                "Salsa de soya",
+            )
+
+    def test_extras_pos_y_consome_siguen_ocultos(self):
+        FORWARD(import_module('django.apps').apps, None)
+        self._run()
+        for restaurante in (self.tenant, self.otro_tenant):
+            salsa = Plato.objects.get(restaurante=restaurante, nombre="Salsa")
+            self.assertFalse(salsa.visible_en_carta)
+
+    def test_migracion_es_idempotente(self):
+        FORWARD(import_module('django.apps').apps, None)
+        self._run()
+        estado_1 = list(
+            Plato.objects.filter(restaurante=self.tenant)
+            .order_by('nombre')
+            .values_list('nombre', 'descripcion', 'visible_en_carta', 'activo')
+        )
+        grupos_1 = list(
+            Categoria.objects.filter(restaurante=self.tenant)
+            .order_by('nombre')
+            .values_list('nombre', 'grupo')
+        )
+        self._run()
+        self.assertEqual(
+            estado_1,
+            list(
+                Plato.objects.filter(restaurante=self.tenant)
+                .order_by('nombre')
+                .values_list('nombre', 'descripcion', 'visible_en_carta', 'activo')
+            ),
+        )
+        self.assertEqual(
+            grupos_1,
+            list(
+                Categoria.objects.filter(restaurante=self.tenant)
+                .order_by('nombre')
+                .values_list('nombre', 'grupo')
+            ),
+        )
+
+    def test_no_mezcla_tenants(self):
+        self._run()
+        for plato in Plato.objects.filter(restaurante=self.tenant):
+            self.assertEqual(plato.restaurante_id, self.tenant.id)
+        self.assertEqual(
+            Plato.objects.filter(restaurante=self.tenant).count(),
+            Plato.objects.filter(restaurante=self.otro_tenant).count(),
+        )

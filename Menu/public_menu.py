@@ -31,8 +31,18 @@ logger = logging.getLogger(__name__)
 # Orden fijo de las grandes secciones de la carta pública.
 SECCIONES_CARTA = ("Colaciones y Extras", "Platillos")
 
-# Grupo reservado a insumos internos de POS; nunca se publica.
-GRUPO_OCULTO = "Otros"
+# Sección de destino de cada grupo de `Categoria`. `"Otros"` es un cajón de
+# sastre interno, pero si el restaurante marca un plato como visible debe
+# publicarse igual: se reasigna a "Colaciones y Extras" (nunca se descarta).
+SECCION_POR_GRUPO = {
+    "Colaciones y Extras": "Colaciones y Extras",
+    "Platillos": "Platillos",
+    "Otros": "Colaciones y Extras",
+}
+
+# Descripción por defecto que escribía la migración legacy del POS. Es
+# boilerplate interno: jamás debe llegar al cliente.
+DESCRIPCION_PLACEHOLDER_LEGACY = "Migrado desde base legacy."
 
 # Imagen: límite duro de 2 MB por archivo.
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
@@ -74,9 +84,17 @@ def _serializar_plato(plato):
         "nombre": plato.nombre,
         "precio": int(plato.valor),
         "categoria": plato.categoria.nombre if plato.categoria_id else "",
-        "descripcion": plato.descripcion or "",
+        "descripcion": _descripcion_publica(plato.descripcion),
         "imagen_url": plato.imagen_url or "",
     }
+
+
+def _descripcion_publica(descripcion):
+    """Normaliza la descripción de cara al cliente (defensa ante datos sucios)."""
+    texto = (descripcion or "").strip()
+    if texto == DESCRIPCION_PLACEHOLDER_LEGACY:
+        return ""
+    return texto
 
 
 def _platos_por_categoria(restaurante, categorias_ids):
@@ -109,11 +127,17 @@ def _platos_por_categoria(restaurante, categorias_ids):
 
 
 def build_public_menu_payload(restaurante) -> dict:
-    """Construye el JSON completo de la carta pública de un restaurante."""
+    """
+    Construye el JSON completo de la carta pública de un restaurante.
+
+    Toda categoría activa participa: el `grupo` solo decide a qué sección va
+    (`"Otros"` cae en "Colaciones y Extras"). Un plato marcado como
+    `visible_en_carta=True` nunca se descarta en silencio (AGENTS.md §3).
+    """
     categorias = list(
-        Categoria.objects.filter(restaurante=restaurante, activo=True)
-        .exclude(grupo=GRUPO_OCULTO)
-        .order_by("orden", "nombre")
+        Categoria.objects.filter(restaurante=restaurante, activo=True).order_by(
+            "orden", "nombre"
+        )
     )
     categorias_ids = [categoria.id for categoria in categorias]
 
@@ -121,10 +145,7 @@ def build_public_menu_payload(restaurante) -> dict:
 
     combos_por_grupo = {}
     for combo in (
-        Menu.objects.filter(
-            restaurante=restaurante, activo=True, visible_en_carta=True
-        )
-        .exclude(grupo=GRUPO_OCULTO)
+        Menu.objects.filter(restaurante=restaurante, activo=True, visible_en_carta=True)
         .prefetch_related("platos")
         .order_by("orden", "nombre")
     ):
@@ -140,18 +161,27 @@ def build_public_menu_payload(restaurante) -> dict:
 
     secciones = []
     for grande_categoria in SECCIONES_CARTA:
+        categorias_de_la_seccion = [
+            categoria
+            for categoria in categorias
+            if SECCION_POR_GRUPO.get(categoria.grupo, "Colaciones y Extras")
+            == grande_categoria
+        ]
         categorias_seccion = [
             {"nombre": categoria.nombre, "grupo": grande_categoria}
-            for categoria in categorias
-            if categoria.grupo == grande_categoria
+            for categoria in categorias_de_la_seccion
         ]
         platos_seccion = []
-        for categoria in categorias:
-            if categoria.grupo != grande_categoria:
-                continue
+        for categoria in categorias_de_la_seccion:
             platos_seccion.extend(platos_por_categoria.get(categoria.id, []))
 
-        combos_seccion = combos_por_grupo.get(grande_categoria, [])
+        combos_seccion = [
+            combo
+            for grupo, combos in combos_por_grupo.items()
+            if SECCION_POR_GRUPO.get(grupo, "Colaciones y Extras") == grande_categoria
+            for combo in combos
+        ]
+        combos_seccion.sort(key=lambda combo: (combo["nombre"], combo["id"]))
         if not (categorias_seccion or platos_seccion or combos_seccion):
             continue
 

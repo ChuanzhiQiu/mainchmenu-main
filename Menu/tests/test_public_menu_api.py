@@ -5,7 +5,9 @@ Cubren:
 1. `GET /api/public/menu/` : emisión 1:1 de cada plato activo y visible
    (incluidas TODAS las colaciones numeradas 3.x, 7.x, 10.x, sin agrupar), con
    su propio precio, foto y número de carta, combos con detalle/foto,
-   ocultamiento de `grupos="Otros"` y `visible_en_carta=False`, exclusión de
+   ocultamiento de `visible_en_carta=False`, publicación de platos visibles de
+   categorías `grupo="Otros"`, saneamiento del placeholder legacy en
+   `descripcion`, exclusión de
    archivados, 404 y aislamiento multi-tenant.
 2. `toggle_plato_visible_carta`: RBAC, validación de IDs y webhook.
 3. `guardar_plato` / `guardar_menu`: actualizaciones condicionales que preservan
@@ -69,6 +71,11 @@ class PublicMenuAPIBase(TestCase):
         )
         bebidas = Categoria.objects.create(
             restaurante=restaurante, nombre=f"Bebidas{sufijo}", grupo="Otros", orden=2,
+        )
+        # Categoría de servicio (grupo por defecto "Otros") con un plato que el
+        # dueño publica explícitamente: debe aparecer aunque el grupo sea raro.
+        otros = Categoria.objects.create(
+            restaurante=restaurante, nombre=f"Otros Servicios{sufijo}", orden=9,
         )
 
         # Colaciones numeradas 3.x: todas se publican 1:1 con su propio precio.
@@ -144,6 +151,11 @@ class PublicMenuAPIBase(TestCase):
             restaurante=restaurante, nombre=f"Bebida Lata{sufijo}", valor=1500,
             categoria=bebidas,
         )
+        # Plato publicado a mano dentro de una categoría `grupo="Otros"`.
+        Plato.objects.create(
+            restaurante=restaurante, nombre=f"Postre del Día{sufijo}", valor=2200,
+            categoria=otros,
+        )
 
         # Combos publicados y ocultos.
         chaufan = Plato.all_objects.get(restaurante=restaurante, nombre=f"Arroz Chaufán{sufijo}")
@@ -199,9 +211,17 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
             ["Colaciones y Extras", "Platillos"],
         )
 
+    def _numeros_colaciones(self):
+        """N° de carta de la sección de colaciones (excluye platos sin número)."""
+        return [
+            p["numero_carta"]
+            for p in self._seccion("Colaciones y Extras")["platos"]
+            if p["numero_carta"]
+        ]
+
     def test_cada_variante_emite_1_a_1_con_su_propio_precio_y_foto(self):
         platos = self._seccion("Colaciones y Extras")["platos"]
-        numeros = [p["numero_carta"] for p in platos]
+        numeros = [p["numero_carta"] for p in platos if p["numero_carta"]]
         self.assertEqual(
             numeros,
             ["3.1", "3.2", "3.3", "3.4", "7.1", "7.4", "10.1", "10.4"],
@@ -280,17 +300,21 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
             self.assertIn(numero, numeros)
 
     def test_archivados_no_aparecen_y_visibles_ausentes_tampoco(self):
-        numeros = [p["numero_carta"] for s in self.payload["secciones"] for p in s["platos"]]
+        nombres = [p["nombre"] for s in self.payload["secciones"] for p in s["platos"]]
+        numeros = self._numeros_colaciones()
         for archivado in ("7.2", "10.2", "10.3"):
             self.assertNotIn(archivado, numeros)
         self.assertNotIn("7.3", numeros)
-        self.assertNotIn("", numeros)
+        for nombre in ("Colación Chaumín Mongoliano (Pollo)", "Colación Chaumín Mongoliano (Mixto)"):
+            self.assertNotIn(nombre, nombres)
 
-    def test_oculta_otros_visible_false_y_archivados(self):
+    def test_platos_visibles_de_grupo_otros_se_publican(self):
         numeros = [p["numero_carta"] for s in self.payload["secciones"] for p in s["platos"]]
         nombres = [p["nombre"] for s in self.payload["secciones"] for p in s["platos"]]
         self.assertIn("1", numeros)
-        self.assertNotIn("Bebida Lata", nombres)
+        # Un plato explícitamente visible jamás se descarta por el grupo.
+        self.assertIn("Bebida Lata", nombres)
+        self.assertIn("Postre del Día", nombres)
         self.assertNotIn("Consomé de Pollo", nombres)
         # El genérico archivado nunca se publica como plato propio.
         generico = Plato.all_objects.get(
@@ -301,7 +325,40 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
         categorias = [
             c["nombre"] for s in self.payload["secciones"] for c in s["categorias"]
         ]
-        self.assertNotIn("Bebidas", categorias)
+        self.assertIn("Bebidas", categorias)
+        self.assertIn("Otros Servicios", categorias)
+        for seccion in self.payload["secciones"]:
+            for categoria in seccion["categorias"]:
+                self.assertEqual(categoria["grupo"], seccion["grande_categoria"])
+
+    def test_bebida_oculta_en_carta_no_se_publica(self):
+        Plato.all_objects.filter(restaurante=self.tenant, nombre="Bebida Lata").update(
+            visible_en_carta=False
+        )
+        # "Postre del Día" (categoría "Otros Servicios") también se desactiva: se
+        # mide el caso base más el toggle explícito del dueño.
+        Plato.all_objects.filter(restaurante=self.tenant, nombre="Postre del Día").update(
+            visible_en_carta=False
+        )
+
+        payload = self.client.get(self.url, {"slug": self.tenant.slug}).json()
+        nombres = [p["nombre"] for s in payload["secciones"] for p in s["platos"]]
+        self.assertNotIn("Bebida Lata", nombres)
+        self.assertNotIn("Postre del Día", nombres)
+
+    def test_placeholder_legacy_limpio_no_se_emite(self):
+        Plato.all_objects.filter(restaurante=self.tenant, nombre="Bebida Lata").update(
+            descripcion="Migrado desde base legacy."
+        )
+        Plato.all_objects.filter(restaurante=self.tenant, nombre="Arroz Chaufán").update(
+            descripcion="  Migrado desde base legacy.  "
+        )
+
+        payload = self.client.get(self.url, {"slug": self.tenant.slug}).json()
+        fichas = {p["nombre"]: p["descripcion"] for s in payload["secciones"] for p in s["platos"]}
+        self.assertEqual(fichas["Bebida Lata"], "")
+        self.assertEqual(fichas["Arroz Chaufán"], "")
+        self.assertNotIn("Migrado desde base legacy.", list(fichas.values()))
 
     def test_combos_incluidos_con_detalle_e_imagen(self):
         combos = self._seccion("Colaciones y Extras")["combos"]
@@ -342,6 +399,42 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
         self.assertFalse(any(n == "Arroz Chaufán" for n in nombres))
         combos = [c["nombre"] for s in otro["secciones"] for c in s["combos"]]
         self.assertEqual(combos, ["Promo 2 Bao zi (Otro)"])
+
+
+class BuildPublicMenuPayloadTests(PublicMenuAPIBase):
+    """`build_public_menu_payload` no descarta platos visibles y sanea textos."""
+
+    def setUp(self):
+        from Menu.public_menu import build_public_menu_payload
+
+        self.build = build_public_menu_payload
+
+    def _nombres(self, payload):
+        return [p["nombre"] for s in payload["secciones"] for p in s["platos"]]
+
+    def test_plato_visible_de_grupo_otros_aparece(self):
+        payload = self.build(self.tenant)
+        nombres = self._nombres(payload)
+        self.assertIn("Postre del Día", nombres)
+        self.assertIn("Bebida Lata", nombres)
+        # Todo cae en una sección concreta, nunca se pierde.
+        secciones = [s["grande_categoria"] for s in payload["secciones"]]
+        self.assertTrue(set(secciones) <= {"Colaciones y Extras", "Platillos"})
+
+    def test_placeholder_legacy_saneado_en_serializacion(self):
+        Plato.all_objects.filter(restaurante=self.tenant, nombre="Arroz Chaufán").update(
+            descripcion="  Migrado desde base legacy.  "
+        )
+        Plato.all_objects.filter(restaurante=self.tenant, nombre="Postre del Día").update(
+            descripcion="Postre casero del día"
+        )
+        payload = self.build(self.tenant)
+        fichas = {
+            p["nombre"]: p["descripcion"]
+            for s in payload["secciones"] for p in s["platos"]
+        }
+        self.assertEqual(fichas["Arroz Chaufán"], "")
+        self.assertEqual(fichas["Postre del Día"], "Postre casero del día")
 
 
 class ToggleVisibleCartaTests(PublicMenuAPIBase):
