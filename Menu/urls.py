@@ -117,6 +117,9 @@ tenant_patterns = [
 
     # Configuración General y Dispositivo
     path('configuracion/', tenant_action(views.configuracion_general_view), name='tenant_configuracion_general'),
+
+    # Resumen del Día (cierre de caja, accesible por cajeros)
+    path('resumen-dia/', tenant_action(views.resumen_dia), name='tenant_resumen_dia'),
     path('api/configuracion/dispositivo/', tenant_action(views.api_guardar_configuracion_dispositivo), name='tenant_api_configuracion_dispositivo'),
     path('api/ordenes/<int:orden_id>/datos-impresion/', tenant_action(views.api_ticket_datos_impresion), name='tenant_api_ticket_datos_impresion'),
 ]
@@ -224,6 +227,7 @@ urlpatterns = [
 
     # Configuración General y Dispositivo (Legacy Fallbacks)
     path('configuracion/', views.configuracion_general_view, name='configuracion_general'),
+    path('resumen-dia/', views.resumen_dia, name='resumen_dia'),
     path('api/configuracion/dispositivo/', views.api_guardar_configuracion_dispositivo, name='api_guardar_configuracion_dispositivo'),
     path('api/ordenes/<int:orden_id>/datos-impresion/', views.api_ticket_datos_impresion, name='api_ticket_datos_impresion'),
 ]

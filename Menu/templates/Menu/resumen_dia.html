@@ -1,0 +1,57 @@
+{% extends "Menu/base.html" %}
+{% load formato %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto p-6">
+
+    <!-- Encabezado -->
+    <div class="flex items-center justify-between mb-4">
+        <div>
+            <h1 class="text-2xl font-black text-slate-900">Resumen de Ventas del Día</h1>
+            <p class="text-sm text-slate-500 mt-1">{{ fecha_hoy|date:"d/m/Y" }}</p>
+        </div>
+        <a href=""
+           class="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 transition">
+            <i data-lucide="refresh-cw" class="w-5 h-5"></i>
+            <span>Actualizar</span>
+        </a>
+    </div>
+
+    <!-- Total del día -->
+    <div class="bg-white border border-slate-200 rounded-xl shadow-sm p-6">
+        <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">Total Ventas del Día</p>
+        <p class="text-3xl font-black text-emerald-600 mt-2 whitespace-nowrap">${{ total_dia|intdot }}</p>
+        <p class="text-sm text-slate-500 mt-1">{{ cantidad_total }} venta(s) completada(s)</p>
+    </div>
+
+    <!-- Ventas por tipo de pago -->
+    <div class="bg-white border border-slate-200 rounded-xl shadow-sm p-6 mt-6">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Ventas por Tipo de Pago</h2>
+
+        {% if cantidad_total > 0 %}
+        <div class="divide-y divide-slate-100">
+            {% for fila in desglose_pagos %}
+            <div class="flex items-center justify-between py-3">
+                <div>
+                    <p class="text-sm font-semibold text-slate-800">{{ fila.tipo_pago }}</p>
+                    <p class="text-xs text-slate-500 mt-1">{{ fila.cantidad }} venta(s)</p>
+                </div>
+                <p class="text-base font-bold text-slate-900 text-right whitespace-nowrap">${{ fila.total|intdot }}</p>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="flex items-center justify-between border-t border-slate-200 mt-2 pt-3">
+            <p class="text-sm font-bold text-slate-900">Total</p>
+            <p class="text-lg font-black text-emerald-600 text-right whitespace-nowrap">${{ total_dia|intdot }}</p>
+        </div>
+        {% else %}
+        <div class="text-center py-5">
+            <i data-lucide="receipt" class="w-5 h-5 mx-auto text-slate-400"></i>
+            <p class="text-sm text-slate-500 mt-2">Aún no hay ventas completadas hoy.</p>
+        </div>
+        {% endif %}
+    </div>
+
+</div>
+{% endblock %}

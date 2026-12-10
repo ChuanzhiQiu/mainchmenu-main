@@ -4251,6 +4251,73 @@ def configuracion_general_view(request, slug=None):
     })
 
 
+# =============================================================================
+# RESUMEN DEL DÍA (CIERRE DE CAJA)
+# =============================================================================
+
+@restaurante_session_required
+def resumen_dia(request):
+    """
+    Display minimalista de cierre de caja: ventas completadas de HOY agregadas
+    por tipo de pago. Sin filtros de fecha (la caja solo ve el día en curso) y
+    estrictamente aislado al tenant de la sesión (Sección 2.A AGENTS.md).
+    """
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+    hoy = timezone.localdate()
+
+    # Una sola consulta: agrupa por tipo de pago las órdenes completadas de hoy.
+    filas = (
+        Orden.objects
+        .filter(restaurante=restaurante, fecha=hoy, estado=Orden.ESTADO_COMPLETADA)
+        .values('tipo_pago')
+        .annotate(
+            cantidad=Count('id'),
+            total=Coalesce(Sum('monto_total'), Decimal('0.00')),
+        )
+    )
+
+    SIN_ESPECIFICAR = "Sin especificar"
+    agrupado = {}
+    for fila in filas:
+        etiqueta = (fila['tipo_pago'] or '').strip() or SIN_ESPECIFICAR
+        acumulado = agrupado.setdefault(etiqueta, {"cantidad": 0, "total": Decimal('0.00')})
+        acumulado["cantidad"] += int(fila['cantidad'])
+        acumulado["total"] += fila['total'] or Decimal('0.00')
+
+    # Orden canónico: PAGO_CHOICES declarado, luego otros alfabético y "Sin especificar" al final.
+    orden_canonico = {code: idx for idx, (code, _label) in enumerate(Orden.PAGO_CHOICES)}
+    etiquetas_ordenadas = sorted(
+        (e for e in agrupado if e != SIN_ESPECIFICAR),
+        key=lambda e: (0, orden_canonico[e]) if e in orden_canonico else (1, e),
+    )
+    if SIN_ESPECIFICAR in agrupado:
+        etiquetas_ordenadas.append(SIN_ESPECIFICAR)
+
+    desglose_pagos = []
+    total_dia = Decimal('0.00')
+    cantidad_total = 0
+    for etiqueta in etiquetas_ordenadas:
+        datos = agrupado[etiqueta]
+        if datos["cantidad"] <= 0:
+            continue
+        monto = datos["total"].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        desglose_pagos.append({
+            "tipo_pago": etiqueta,
+            "cantidad": datos["cantidad"],
+            "total": monto,
+        })
+        total_dia += monto
+        cantidad_total += datos["cantidad"]
+
+    return render(request, "Menu/resumen_dia.html", {
+        "restaurante": restaurante,
+        "fecha_hoy": hoy,
+        "desglose_pagos": desglose_pagos,
+        "total_dia": total_dia.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+        "cantidad_total": cantidad_total,
+    })
+
+
 @restaurante_session_required
 def api_guardar_configuracion_dispositivo(request, slug=None):
     """

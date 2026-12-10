@@ -19,6 +19,7 @@ def _build_tenant_urls(slug):
         "url_crud": f"/r/{slug}/crud/",
         "url_cajeros": f"/r/{slug}/cajeros/",
         "url_configuracion": f"/r/{slug}/configuracion/",
+        "url_resumen_dia": f"/r/{slug}/resumen-dia/",
     }
 
 
@@ -61,4 +62,5 @@ def tenant_navigation(request):
         "url_crud": reverse("Menu:crud"),
         "url_cajeros": reverse("Menu:cajeros_admin"),
         "url_configuracion": reverse("Menu:configuracion_general"),
+        "url_resumen_dia": reverse("Menu:resumen_dia"),
     }
