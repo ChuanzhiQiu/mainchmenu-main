@@ -522,6 +522,10 @@ class BackfillNombrePublicoTests(TestCase):
                 categoria=desayunos, descripcion="",
             )
             Plato.objects.create(
+                restaurante=restaurante, nombre="Arrollado Jamon 3 unidades", valor=2000,
+                categoria=desayunos, descripcion="",
+            )
+            Plato.objects.create(
                 restaurante=restaurante, nombre="Wantán frito 4u", valor=3000,
                 categoria=desayunos, descripcion="",
             )
@@ -567,6 +571,20 @@ class BackfillNombrePublicoTests(TestCase):
                 restaurante=self.tenant, nombre="Wantán frito 4u"
             ).nombre_publico,
             "Wantán Frito (4 unidades)",
+        )
+
+    def test_backfill_variantes_reales_del_pos(self):
+        """Cubre las variantes exactas que hoy publica el POS en producción.
+
+        `Arrollado Jamon 3 unidades` es la etiqueta cruda real del Extra id 30
+        de pos.mainch.cl; sin ella la carta publicaba el texto del botón.
+        """
+        self._run()
+        self.assertEqual(
+            Plato.objects.get(
+                restaurante=self.tenant, nombre="Arrollado Jamon 3 unidades"
+            ).nombre_publico,
+            "Arrollado Jamón Queso (3 unidades)",
         )
 
     def test_nunca_modifica_plato_nombre(self):

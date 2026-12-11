@@ -63,6 +63,8 @@ NOMBRES_PUBLICOS_POR_NOMBRE = {
     'bao 2x p c v': 'Promo 2 Bao zi',
     'arrollado jamon 3u': 'Arrollado Jamón Queso (3 unidades)',
     'arrollado jamón 3u': 'Arrollado Jamón Queso (3 unidades)',
+    'arrollado jamon 3 unidades': 'Arrollado Jamón Queso (3 unidades)',
+    'arrollado jamón 3 unidades': 'Arrollado Jamón Queso (3 unidades)',
     'arrollado jamon 6u': 'Arrollado Jamón Queso (6 unidades)',
     'arrollado jamón 6u': 'Arrollado Jamón Queso (6 unidades)',
     'arrollado primavera 3u': 'Arrollado Primavera (3 unidades)',
