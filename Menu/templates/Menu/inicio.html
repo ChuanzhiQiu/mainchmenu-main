@@ -327,13 +327,9 @@
                     const card = document.getElementById(`order-card-${activeOrderId}`);
                     if (card) card.remove();
 
-                    // Impresión inmediata por WebUSB si está habilitada
-                    const autoImprimir = localStorage.getItem("mainch_auto_imprimir") !== "0";
-                    if (autoImprimir && window.MainchDirectPrint && activeOrderId) {
-                        window.MainchDirectPrint.printOrderDirectly(activeOrderId)
-                            .catch(err => console.warn("Error en impresión directa:", err));
-                    }
-
+                    // La comanda se auto-imprime UNA sola vez al crear la orden
+                    // (ver pedidos_crear.html). Confirmar/despachar en el KDS no
+                    // reimprime: el ticket manual queda disponible como enlace.
                     document.body.dispatchEvent(new Event('orderUpdated'));
                 } else {
                     if (window.showToast) {

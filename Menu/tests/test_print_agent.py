@@ -223,6 +223,18 @@ class CashDrawerFrontendTests(SimpleTestCase):
         for valor in ('value="pin2"', 'value="pin5"', 'value="ambos"'):
             self.assertIn(valor, html)
 
+    def test_comanda_auto_imprime_solo_al_crear_orden(self):
+        """La auto-impresión de comanda ocurre una única vez, al crear la orden.
+
+        pedidos_crear.html es el único punto de entrada con auto-impresión;
+        completar/despachar en el KDS (inicio.html) no debe reimprimir.
+        """
+        creacion_html = (self.BASE_DIR / "Menu" / "templates" / "Menu" / "pedidos_crear.html").read_text(encoding="utf-8")
+        self.assertIn("printOrderDirectly", creacion_html, "pedidos_crear.html debe auto-imprimir la comanda al crear la orden")
+
+        kds_html = (self.BASE_DIR / "Menu" / "templates" / "Menu" / "inicio.html").read_text(encoding="utf-8")
+        self.assertNotIn("printOrderDirectly", kds_html, "inicio.html no debe reimprimir la comanda al completar/despachar en el KDS")
+
     def test_js_harness_passes(self):
         if not shutil.which("node"):
             self.skipTest("node no esta en PATH: se omite el arnes de gaveta ESC/POS")
