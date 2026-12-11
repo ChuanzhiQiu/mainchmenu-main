@@ -57,11 +57,19 @@ _NUMERO_CARTA_RE = re.compile(r'^\d+(?:\.\d+)?$')
 # Código de pago usado para liquidar pedidos de plataformas y delivery propio.
 PAGO_DELIVERY_CODE = 'Delivery'
 
+# Largo máximo de `Plato.nombre_publico` (mismo `max_length` del modelo).
+LONGITUD_MAX_NOMBRE_PUBLICO = 120
+
 
 def _plato_sort_key(plato):
-    """Ordena platos por N° de carta numérico y, en su defecto, por nombre natural."""
+    """Ordena platos por N° de carta numérico y, en su defecto, por nombre natural.
+
+    El nombre de desempate es el público (`nombre_publico` con fallback a
+    `nombre`), igual que `Menu.public_menu._plato_sort_key`.
+    """
     code = (plato.numero_carta or "").strip()
-    name_parts = [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', plato.nombre or '')]
+    nombre_publico = (plato.nombre_publico or plato.nombre or '').strip()
+    name_parts = [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', nombre_publico)]
     if code:
         num_parts = tuple(int(n) for n in re.findall(r'\d+', code))
         return (0, num_parts, code.lower(), name_parts)
@@ -2355,6 +2363,28 @@ def _parsear_payload_carta_rapida(request):
             )
         cambios['descripcion'] = descripcion.strip()
 
+    if 'nombre_publico' in data:
+        nombre_publico = data.get('nombre_publico')
+        if nombre_publico is None:
+            nombre_publico = ''
+        if not isinstance(nombre_publico, str):
+            return None, JsonResponse(
+                {'success': False, 'message': 'El nombre público debe ser texto.'}, status=400
+            )
+        nombre_publico = nombre_publico.strip()
+        if len(nombre_publico) > LONGITUD_MAX_NOMBRE_PUBLICO:
+            return None, JsonResponse(
+                {
+                    'success': False,
+                    'message': (
+                        'El nombre público debe tener máximo '
+                        f'{LONGITUD_MAX_NOMBRE_PUBLICO} caracteres.'
+                    ),
+                },
+                status=400,
+            )
+        cambios['nombre_publico'] = nombre_publico
+
     if 'visible_en_carta' in data:
         visible = data.get('visible_en_carta')
         if not isinstance(visible, bool):
@@ -2384,8 +2414,10 @@ def carta_rapida_plato(request):
     """
     Edición rápida (JSON) de un plato desde la pestaña "Carta y Fotos".
 
-    Acepta cualquier subconjunto de `valor`, `descripcion`, `visible_en_carta` e
-    `imagen_url`. El tenant SIEMPRE sale del contexto: un ID ajeno responde 404.
+    Acepta cualquier subconjunto de `valor`, `descripcion`, `nombre_publico`,
+    `visible_en_carta` e `imagen_url`. El tenant SIEMPRE sale del contexto: un
+    ID ajeno responde 404. `nombre` (etiqueta del POS y de la comanda térmica)
+    nunca se modifica desde aquí.
     """
     cambios, error = _parsear_payload_carta_rapida(request)
     if error is not None:
@@ -2411,6 +2443,9 @@ def carta_rapida_plato(request):
     if 'descripcion' in cambios:
         plato.descripcion = cambios['descripcion']
         campos.append('descripcion')
+    if 'nombre_publico' in cambios:
+        plato.nombre_publico = cambios['nombre_publico']
+        campos.append('nombre_publico')
     if 'visible_en_carta' in cambios:
         plato.visible_en_carta = cambios['visible_en_carta']
         campos.append('visible_en_carta')
@@ -2426,6 +2461,8 @@ def carta_rapida_plato(request):
         'success': True,
         'id': plato.id,
         'valor': int(plato.valor),
+        'nombre': plato.nombre,
+        'nombre_publico': plato.nombre_publico,
         'descripcion': plato.descripcion,
         'visible_en_carta': plato.visible_en_carta,
         'imagen_url': plato.imagen_url,

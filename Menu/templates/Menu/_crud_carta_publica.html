@@ -78,7 +78,7 @@
         <div data-carta-card data-entity="plato" data-id="{{ plato.id }}"
              data-visible="{{ plato.visible_en_carta|yesno:'true,false' }}"
              data-has-photo="{% if plato.imagen_url %}true{% else %}false{% endif %}"
-             data-search="{{ plato.nombre|lower }} {% if plato.categoria %}{{ plato.categoria.nombre|lower }}{% endif %} {{ plato.numero_carta|lower }}"
+             data-search="{{ plato.nombre|lower }} {% if plato.nombre_publico %}{{ plato.nombre_publico|lower }}{% endif %} {% if plato.categoria %}{{ plato.categoria.nombre|lower }}{% endif %} {{ plato.numero_carta|lower }}"
              class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex gap-4 transition-opacity">
 
             <!-- Caja de foto -->
@@ -132,6 +132,16 @@
                                aria-label="Precio de {{ plato.nombre }}"
                                style="width:104px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;color:#0f172a;">
                         <span style="font-size:10px;font-weight:600;color:#94a3b8;">CLP</span>
+                    </div>
+                    <div>
+                        <input type="text" class="carta-input-nombre-publico" maxlength="120"
+                               value="{{ plato.nombre_publico }}"
+                               placeholder="Nombre público (por defecto: {{ plato.nombre }})"
+                               aria-label="Nombre público de {{ plato.nombre }}"
+                               style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;color:#0f172a;">
+                        <p style="margin:3px 0 0;font-size:10px;font-weight:600;color:#94a3b8;">
+                            Botón del POS: <span style="font-family:ui-monospace,monospace;">{{ plato.nombre }}</span>
+                        </p>
                     </div>
                     <textarea class="carta-input-descripcion" rows="2" placeholder="Descripción pública (ingredientes, acompañamiento...)"
                               aria-label="Descripción de {{ plato.nombre }}"
@@ -543,6 +553,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const entidad = card.getAttribute("data-entity");
         const entidadId = card.getAttribute("data-id");
         const precioInput = card.querySelector(".carta-input-precio");
+        const nombrePublicoInput = card.querySelector(".carta-input-nombre-publico");
         const descInput = card.querySelector(".carta-input-descripcion");
         const status = card.querySelector(".carta-guardar-status");
         const setStatus = (texto) => {
@@ -561,7 +572,10 @@ document.addEventListener("DOMContentLoaded", () => {
             descripcion: descInput ? descInput.value : "",
         };
         if (entidad === "menu") payload.precio_menus = precio;
-        else payload.valor = precio;
+        else {
+            payload.valor = precio;
+            payload.nombre_publico = nombrePublicoInput ? nombrePublicoInput.value : "";
+        }
 
         setStatus("Guardando...");
         if (status) status.style.color = "#64748b";
@@ -581,6 +595,9 @@ document.addEventListener("DOMContentLoaded", () => {
             if (precioInput) {
                 const nuevo = entidad === "menu" ? data.precio_menus : data.valor;
                 precioInput.value = String(nuevo);
+            }
+            if (nombrePublicoInput && typeof data.nombre_publico === "string") {
+                nombrePublicoInput.value = data.nombre_publico;
             }
             setStatus("✓ Guardado");
             if (status) status.style.color = "#059669";

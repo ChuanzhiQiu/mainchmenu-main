@@ -269,6 +269,15 @@ class Plato(models.Model):
         default=get_default_restaurante
     )
     nombre = models.CharField(max_length=100)
+    nombre_publico = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        help_text=(
+            "Nombre legible para la carta pública y el bot de WhatsApp. "
+            "Si queda vacío, se usa nombre."
+        ),
+    )
     valor = models.DecimalField(
         max_digits=12,
         decimal_places=2,

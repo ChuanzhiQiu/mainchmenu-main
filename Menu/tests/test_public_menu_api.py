@@ -243,8 +243,8 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
                 self.assertEqual(
                     set(plato),
                     {
-                        "id", "numero_carta", "nombre", "precio", "categoria",
-                        "descripcion", "imagen_url",
+                        "id", "numero_carta", "nombre", "nombre_pos", "precio",
+                        "categoria", "descripcion", "imagen_url",
                     },
                 )
 
@@ -375,7 +375,10 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
         plato = self._plato("1")
         self.assertEqual(
             set(plato),
-            {"id", "numero_carta", "nombre", "precio", "categoria", "descripcion", "imagen_url"},
+            {
+                "id", "numero_carta", "nombre", "nombre_pos", "precio", "categoria",
+                "descripcion", "imagen_url",
+            },
         )
         self.assertEqual(plato["precio"], 2500)
         self.assertEqual(plato["categoria"], "Vacuno")
@@ -868,6 +871,16 @@ class CartaYFotosTabRenderTests(PublicMenuAPIBase):
         self.assertContains(resp, "Carta y Fotos")
         self.assertContains(resp, "https://menu.mainch.cl")
 
+    def test_tab_expone_input_nombre_publico_y_etiqueta_pos(self):
+        Plato.all_objects.filter(
+            restaurante=self.tenant, nombre="Arroz Chaufán"
+        ).update(nombre_publico="Arroz Chaufán Especial")
+        resp = self.client.get(f"/r/{self.tenant.slug}/crud/?tab=carta_publica")
+        self.assertContains(resp, "carta-input-nombre-publico")
+        self.assertContains(resp, "Arroz Chaufán Especial")
+        # La etiqueta cruda del POS se muestra como referencia de solo lectura.
+        self.assertContains(resp, "Botón del POS")
+
     def test_public_menu_url_por_defecto(self):
         with patch.dict(os.environ, {"PUBLIC_MENU_URL": ""}):
             resp = self.client.get(f"/r/{self.tenant.slug}/crud/?tab=carta_publica")
@@ -1137,3 +1150,91 @@ class NotifyChatbotTests(TestCase):
         with patch.dict(os.environ, {"CHATBOT_MENU_REFRESH_URL": "https://chatbot.example.com"}):
             with patch("Menu.public_menu.urlopen", side_effect=OSError("timeout")):
                 self.assertFalse(notify_chatbot_menu_changed(self.tenant))
+
+
+class PublicMenuNombrePublicoTests(PublicMenuAPIBase):
+    """La carta publica `nombre_publico` (fallback a `nombre`) + `nombre_pos`."""
+
+    def setUp(self):
+        self.url = "/api/public/menu/"
+        self.payload = self.client.get(self.url, {"slug": self.tenant.slug}).json()
+
+    def _plato(self, numero_carta):
+        for seccion in self.payload["secciones"]:
+            for plato in seccion["platos"]:
+                if plato["numero_carta"] == numero_carta:
+                    return plato
+        return None
+
+    def test_nombre_publico_con_fallback_a_nombre(self):
+        ficha = self._plato("3.1")
+        self.assertEqual(ficha["nombre"], "Colación Carne Mongoliana (Vacuno)")
+        self.assertEqual(ficha["nombre_pos"], "Colación Carne Mongoliana (Vacuno)")
+
+    def test_nombre_y_nombre_pos_divergen_cuando_hay_nombre_publico(self):
+        Plato.all_objects.filter(
+            restaurante=self.tenant, numero_carta="3.2"
+        ).update(nombre_publico="  Pollo mongoliano  ", nombre="Pollo POS crudo")
+        # `setUp` ya cargó el payload anterior: se relee la carta actualizada.
+        self.payload = self.client.get(self.url, {"slug": self.tenant.slug}).json()
+        plato = self._plato("3.2")
+        self.assertEqual(plato["nombre"], "Pollo mongoliano")
+        self.assertEqual(plato["nombre_pos"], "Pollo POS crudo")
+
+
+class CartaRapidaPlatoNombrePublicoTests(PublicMenuAPIBase):
+    """`carta_rapida_plato` guarda `nombre_publico` sin tocar `nombre` del POS."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("adminnp", "np@np.cl", "x")
+        self.url = "/r/mainch-carta/plato/carta-rapida/"
+        self.plato = Plato.all_objects.get(restaurante=self.tenant, nombre="Arroz Chaufán")
+        self.client.force_login(self.admin)
+
+    def _post(self, payload):
+        return self.client.post(
+            self.url, data=json.dumps(payload), content_type="application/json"
+        )
+
+    @_sin_storage_env()
+    def test_guarda_nombre_publico_sin_mutar_nombre(self):
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            resp = self._post({
+                "id": self.plato.id,
+                "nombre_publico": "  Arroz Chaufán Especial  ",
+            })
+        self.assertEqual(resp.status_code, 200)
+        cuerpo = resp.json()
+        self.assertEqual(cuerpo["nombre_publico"], "Arroz Chaufán Especial")
+        self.assertEqual(cuerpo["nombre"], "Arroz Chaufán")
+        webhook.assert_called_once()
+
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.nombre_publico, "Arroz Chaufán Especial")
+        self.assertEqual(self.plato.nombre, "Arroz Chaufán")
+
+    @_sin_storage_env()
+    def test_nombre_publico_no_texto_devuelve_400(self):
+        for valor in (123, True, ["x"]):
+            with self.subTest(valor=valor):
+                self.assertEqual(
+                    self._post(
+                        {"id": self.plato.id, "nombre_publico": valor}
+                    ).status_code,
+                    400,
+                )
+
+    @_sin_storage_env()
+    def test_nombre_publico_demasiado_largo_devuelve_400(self):
+        resp = self._post({"id": self.plato.id, "nombre_publico": "a" * 121})
+        self.assertEqual(resp.status_code, 400)
+
+    @_sin_storage_env()
+    def test_nombre_publico_vacio_limpia_y_la_carta_usa_nombre(self):
+        Plato.all_objects.filter(id=self.plato.id).update(nombre_publico="Otro")
+        resp = self._post({"id": self.plato.id, "nombre_publico": ""})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["nombre_publico"], "")
+        self.plato.refresh_from_db()
+        self.assertEqual(self.plato.nombre_publico, "")
+        self.assertEqual(self.plato.nombre, "Arroz Chaufán")

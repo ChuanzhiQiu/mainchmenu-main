@@ -462,3 +462,171 @@ class BebidasEnCartaPublicaTests(TestCase):
             Plato.objects.filter(restaurante=self.tenant).count(),
             Plato.objects.filter(restaurante=self.otro_tenant).count(),
         )
+
+
+backfill_nombres = import_module('Menu.migrations.0039_backfill_nombre_publico_y_descripciones')
+FORWARD_NOMBRES = backfill_nombres.forward
+
+
+class NombrePublicoSchemaTests(TestCase):
+    """Campo `Plato.nombre_publico`: default vacío y largo máximo."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tenant = Restaurante.objects.create(nombre="Mainch Nombres", slug="mainch-nombres")
+
+    def test_nombre_publico_default_vacio(self):
+        plato = Plato.objects.create(
+            restaurante=self.tenant, nombre="Bao p c v", valor=1500
+        )
+        self.assertEqual(plato.nombre_publico, "")
+        campo = Plato._meta.get_field('nombre_publico')
+        self.assertEqual(campo.max_length, 120)
+        self.assertTrue(campo.blank)
+
+
+class BackfillNombrePublicoTests(TestCase):
+    """Backfill `0039`: nombre público por número/nombre sin tocar `Plato.nombre`."""
+
+    def setUp(self):
+        apps = import_module('django.apps').apps
+        self.tenant = Restaurante.objects.create(nombre="Mainch NP", slug="mainch-np")
+        self.otro = Restaurante.objects.create(nombre="Otro NP", slug="otro-np")
+        for restaurante in (self.tenant, self.otro):
+            colaciones = Categoria.objects.create(
+                restaurante=restaurante, nombre="Colaciones"
+            )
+            desayunos = Categoria.objects.create(
+                restaurante=restaurante, nombre="Desayunos"
+            )
+            Plato.objects.create(
+                restaurante=restaurante, nombre="Pollo Diente Dragon", valor=4900,
+                categoria=colaciones, numero_carta="1",
+            )
+            Plato.objects.create(
+                restaurante=restaurante, nombre="Mongoliana Vacuno", valor=4900,
+                categoria=colaciones, numero_carta="3.1",
+                descripcion="Vacuno salteado c/ arroz chaufán",
+            )
+            Plato.objects.create(
+                restaurante=restaurante, nombre="Chaumin Especial", valor=5200,
+                categoria=colaciones, numero_carta="5",
+                descripcion="Fideos salteados con carnes surtidas,",
+            )
+            Plato.objects.create(
+                restaurante=restaurante, nombre="Bao p c v", valor=1500,
+                categoria=desayunos, descripcion="",
+            )
+            Plato.objects.create(
+                restaurante=restaurante, nombre="Arrollado jamon 3u", valor=3000,
+                categoria=desayunos, descripcion="",
+            )
+            Plato.objects.create(
+                restaurante=restaurante, nombre="Wantán frito 4u", valor=3000,
+                categoria=desayunos, descripcion="",
+            )
+        self.apps = apps
+        self.nombres_previos = dict(
+            Plato.objects.values_list('id', 'nombre')
+        )
+
+    def _run(self):
+        FORWARD_NOMBRES(self.apps, None)
+
+    def test_backfill_por_numero_carta(self):
+        self._run()
+        self.assertEqual(
+            Plato.objects.get(restaurante=self.tenant, numero_carta="1").nombre_publico,
+            "Colación Pollo con Diente de Dragón",
+        )
+        self.assertEqual(
+            Plato.objects.get(restaurante=self.tenant, numero_carta="3.1").nombre_publico,
+            "Colación Carne Mongoliana (Vacuno)",
+        )
+        self.assertEqual(
+            Plato.objects.get(restaurante=self.tenant, numero_carta="5").nombre_publico,
+            "Colación Chaumín Especial",
+        )
+
+    def test_backfill_por_nombre_crudo_del_pos(self):
+        self._run()
+        self.assertEqual(
+            Plato.objects.get(
+                restaurante=self.tenant, nombre="Bao p c v"
+            ).nombre_publico,
+            "Bao zi (pollo, cerdo o vegetariano)",
+        )
+        self.assertEqual(
+            Plato.objects.get(
+                restaurante=self.tenant, nombre="Arrollado jamon 3u"
+            ).nombre_publico,
+            "Arrollado Jamón Queso (3 unidades)",
+        )
+        self.assertEqual(
+            Plato.objects.get(
+                restaurante=self.tenant, nombre="Wantán frito 4u"
+            ).nombre_publico,
+            "Wantán Frito (4 unidades)",
+        )
+
+    def test_nunca_modifica_plato_nombre(self):
+        self._run()
+        self.assertEqual(
+            dict(Plato.objects.values_list('id', 'nombre')), self.nombres_previos
+        )
+
+    def test_no_pisa_nombre_publico_personalizado(self):
+        Plato.objects.filter(
+            restaurante=self.tenant, numero_carta="1"
+        ).update(nombre_publico="Pollo dragón (edición del dueño)")
+        self._run()
+        self.assertEqual(
+            Plato.objects.get(restaurante=self.tenant, numero_carta="1").nombre_publico,
+            "Pollo dragón (edición del dueño)",
+        )
+
+    def test_idempotente(self):
+        self._run()
+        estado_1 = list(
+            Plato.objects.order_by('id').values_list(
+                'nombre', 'nombre_publico', 'descripcion', 'visible_en_carta', 'activo'
+            )
+        )
+        self._run()
+        self.assertEqual(
+            estado_1,
+            list(
+                Plato.objects.order_by('id').values_list(
+                    'nombre', 'nombre_publico', 'descripcion', 'visible_en_carta', 'activo'
+                )
+            ),
+        )
+
+    def test_descripciones_mongolianas_y_chaumin(self):
+        self._run()
+        mongoliana = Plato.objects.get(restaurante=self.tenant, numero_carta="3.1")
+        self.assertIn('mongoliano', mongoliana.descripcion.lower())
+
+        chaumin = Plato.objects.get(restaurante=self.tenant, numero_carta="5")
+        self.assertTrue(chaumin.descripcion.endswith('sin arroz'))
+        self.assertFalse(chaumin.descripcion.rstrip().endswith(','))
+
+    def test_descripcion_existente_correcta_se_preserva(self):
+        Plato.objects.filter(
+            restaurante=self.tenant, numero_carta="3.1"
+        ).update(descripcion="Texto del dueño con mongoliano y sin ají")
+        self._run()
+        self.assertEqual(
+            Plato.objects.get(restaurante=self.tenant, numero_carta="3.1").descripcion,
+            "Texto del dueño con mongoliano y sin ají",
+        )
+
+    def test_aplica_a_todos_los_tenants(self):
+        self._run()
+        for restaurante in (self.tenant, self.otro):
+            self.assertEqual(
+                Plato.objects.get(
+                    restaurante=restaurante, numero_carta="1"
+                ).nombre_publico,
+                "Colación Pollo con Diente de Dragón",
+            )

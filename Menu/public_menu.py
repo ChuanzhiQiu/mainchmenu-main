@@ -70,10 +70,17 @@ def _clave_orden(numero_carta, nombre):
 def _plato_sort_key(plato):
     """Ordena platos por N° de carta numérico y, en su defecto, por nombre natural.
 
+    El nombre de desempate es el público (`nombre_publico` con fallback a
+    `nombre`), para que la carta no quede ordenada por la etiqueta cruda del POS.
     Espejo exacto de `Menu.views._plato_sort_key` (importar desde `views` sería
     circular: `views` importa este módulo).
     """
-    return _clave_orden(plato.numero_carta, plato.nombre)
+    return _clave_orden(plato.numero_carta, _nombre_publico(plato))
+
+
+def _nombre_publico(plato):
+    """Nombre de cara al cliente: `nombre_publico` y, si está vacío, `nombre`."""
+    return (plato.nombre_publico or plato.nombre or "").strip()
 
 
 def _serializar_plato(plato):
@@ -81,7 +88,8 @@ def _serializar_plato(plato):
     return {
         "id": plato.id,
         "numero_carta": plato.numero_carta or "",
-        "nombre": plato.nombre,
+        "nombre": _nombre_publico(plato),
+        "nombre_pos": (plato.nombre or "").strip(),
         "precio": int(plato.valor),
         "categoria": plato.categoria.nombre if plato.categoria_id else "",
         "descripcion": _descripcion_publica(plato.descripcion),
