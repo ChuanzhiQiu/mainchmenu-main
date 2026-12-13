@@ -485,6 +485,52 @@ class NombrePublicoSchemaTests(TestCase):
         self.assertTrue(campo.blank)
 
 
+class AgotadoSchemaTests(TestCase):
+    """Campo `agotado`: interruptor diario de "agotado hoy" por tenant."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tenant = Restaurante.objects.create(nombre="Mainch Agotado", slug="mainch-agotado")
+
+    def test_plato_agotado_default_false(self):
+        plato = Plato.objects.create(
+            restaurante=self.tenant, nombre="Arrollado jamon 3u", valor=2500
+        )
+        self.assertFalse(plato.agotado)
+        campo = Plato._meta.get_field('agotado')
+        self.assertEqual(campo.default, False)
+        self.assertFalse(campo.null)
+
+    def test_menu_agotado_default_false(self):
+        combo = Menu.objects.create(
+            restaurante=self.tenant, nombre="Promo 2 Bao zi", precio_menus=2500
+        )
+        self.assertFalse(combo.agotado)
+        campo = Menu._meta.get_field('agotado')
+        self.assertEqual(campo.default, False)
+        self.assertFalse(campo.null)
+
+    def test_agotado_no_altera_visibilidad_ni_nombre(self):
+        plato = Plato.objects.create(
+            restaurante=self.tenant, nombre="Bao p c v", valor=1500, agotado=True
+        )
+        self.assertTrue(plato.agotado)
+        # `agotado` es ortogonal a la visibilidad y nunca muta la etiqueta del POS.
+        self.assertTrue(plato.visible_en_carta)
+        self.assertTrue(plato.activo)
+        self.assertEqual(plato.nombre, "Bao p c v")
+
+    def test_migracion_0040_agrega_agotado(self):
+        migracion = import_module('Menu.migrations.0040_plato_menu_agotado')
+        agregados = {
+            (operacion.model_name, operacion.name)
+            for operacion in migracion.Migration.operations
+        }
+        self.assertEqual(
+            agregados, {('plato', 'agotado'), ('menu', 'agotado')}
+        )
+
+
 class BackfillNombrePublicoTests(TestCase):
     """Backfill `0039`: nombre público por número/nombre sin tocar `Plato.nombre`."""
 

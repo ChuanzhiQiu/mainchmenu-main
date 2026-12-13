@@ -65,6 +65,11 @@
                 <span>Ocultos</span>
                 <span class="carta-filtro-count px-1.5 py-0.5 rounded-full bg-white/70 text-[10px] font-black">0</span>
             </button>
+            <button type="button" data-filtro="agotados"
+                    class="carta-filtro-btn px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-2">
+                <span>Agotados</span>
+                <span class="carta-filtro-count px-1.5 py-0.5 rounded-full bg-white/70 text-[10px] font-black">0</span>
+            </button>
         </div>
         <p class="text-xs text-slate-400" id="carta-fotos-sin-resultados" style="display:none;">
             No hay platos que coincidan con la búsqueda o el filtro.
@@ -77,6 +82,7 @@
         {% for plato in platos_carta_publica %}
         <div data-carta-card data-entity="plato" data-id="{{ plato.id }}"
              data-visible="{{ plato.visible_en_carta|yesno:'true,false' }}"
+             data-agotado="{{ plato.agotado|yesno:'true,false' }}"
              data-has-photo="{% if plato.imagen_url %}true{% else %}false{% endif %}"
              data-search="{{ plato.nombre|lower }} {% if plato.nombre_publico %}{{ plato.nombre_publico|lower }}{% endif %} {% if plato.categoria %}{{ plato.categoria.nombre|lower }}{% endif %} {{ plato.numero_carta|lower }}"
              class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex gap-4 transition-opacity">
@@ -124,6 +130,12 @@
                     <span style="font-size:11px;font-weight:700;color:#334155;">Visible en web y WhatsApp</span>
                 </label>
 
+                <button type="button" class="carta-toggle-agotado" aria-pressed="false"
+                        data-agotado="{{ plato.agotado|yesno:'true,false' }}"
+                        title="Marcar como agotado hoy (1 toque)" style="border-radius:999px;">
+                    <span class="carta-toggle-agotado-texto">Agotado hoy</span>
+                </button>
+
                 <div class="space-y-1.5">
                     <div class="flex items-center gap-1.5">
                         <span style="font-size:11px;font-weight:700;color:#64748b;">$</span>
@@ -160,6 +172,7 @@
         {% for menu in menus_carta_publica %}
         <div data-carta-card data-entity="menu" data-id="{{ menu.id }}"
              data-visible="{{ menu.visible_en_carta|yesno:'true,false' }}"
+             data-agotado="{{ menu.agotado|yesno:'true,false' }}"
              data-has-photo="{% if menu.imagen_url %}true{% else %}false{% endif %}"
              data-search="{{ menu.nombre|lower }} {{ menu.grupo|lower }} combo"
              class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex gap-4 transition-opacity">
@@ -199,6 +212,12 @@
                            {% if menu.visible_en_carta %}checked{% endif %}>
                     <span style="font-size:11px;font-weight:700;color:#334155;">Visible en web y WhatsApp</span>
                 </label>
+
+                <button type="button" class="carta-toggle-agotado" aria-pressed="false"
+                        data-agotado="{{ menu.agotado|yesno:'true,false' }}"
+                        title="Marcar como agotado hoy (1 toque)" style="border-radius:999px;">
+                    <span class="carta-toggle-agotado-texto">Agotado hoy</span>
+                </button>
 
                 <div class="space-y-1.5">
                     <div class="flex items-center gap-1.5">
@@ -273,12 +292,38 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const tarjetaVisible = (card) => card.getAttribute("data-visible") === "true";
     const tarjetaConFoto = (card) => card.getAttribute("data-has-photo") === "true";
+    const tarjetaAgotada = (card) => card.getAttribute("data-agotado") === "true";
+
+    /*
+     * Estilo del botón "Agotado hoy": estado neutro (disponible) vs ámbar/rojo
+     * de alta visibilidad cuando el plato está agotado, para que el cajero vea
+     * de un vistazo qué quedó apagado y lo pueda reactivar al día siguiente.
+     */
+    const pintarBotonAgotado = (card) => {
+        const boton = card.querySelector(".carta-toggle-agotado");
+        if (!boton) return;
+        const agotado = tarjetaAgotada(card);
+        const texto = boton.querySelector(".carta-toggle-agotado-texto");
+        boton.setAttribute("data-agotado", agotado ? "true" : "false");
+        boton.setAttribute("aria-pressed", agotado ? "true" : "false");
+        boton.style.padding = "6px 12px";
+        boton.style.fontSize = "11px";
+        boton.style.fontWeight = "800";
+        boton.style.cursor = "pointer";
+        boton.style.border = agotado ? "1px solid #b91c1c" : "1px solid #cbd5e1";
+        boton.style.background = agotado ? "#f59e0b" : "#f8fafc";
+        boton.style.color = agotado ? "#7c2d12" : "#475569";
+        if (texto) {
+            texto.textContent = agotado ? "Agotado hoy — toca para reactivar" : "Marcar agotado hoy";
+        }
+    };
 
     const recalcular = () => {
         let visibles = 0;
         let conFoto = 0;
         let faltan = 0;
         let ocultos = 0;
+        let agotados = 0;
 
         tarjetas.forEach((card) => {
             if (tarjetaVisible(card)) {
@@ -288,6 +333,7 @@ document.addEventListener("DOMContentLoaded", () => {
             } else {
                 ocultos += 1;
             }
+            if (tarjetaAgotada(card)) agotados += 1;
         });
 
         if (contador) contador.textContent = conFoto + " / " + visibles;
@@ -302,6 +348,7 @@ document.addEventListener("DOMContentLoaded", () => {
             faltan: faltan,
             todos: tarjetas.length,
             ocultos: ocultos,
+            agotados: agotados,
         };
         botonesFiltro.forEach((btn) => {
             const badge = btn.querySelector(".carta-filtro-count");
@@ -319,6 +366,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (filtroActivo === "visible") pasaFiltro = visible;
             else if (filtroActivo === "faltan") pasaFiltro = visible && !tarjetaConFoto(card);
             else if (filtroActivo === "ocultos") pasaFiltro = !visible;
+            else if (filtroActivo === "agotados") pasaFiltro = tarjetaAgotada(card);
             else pasaFiltro = true;
 
             const texto = card.getAttribute("data-search") || "";
@@ -547,6 +595,42 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    /* ---------------- Agotado hoy (1 toque) ---------------- */
+
+    const guardarAgotado = async (card, agotado) => {
+        const entidad = card.getAttribute("data-entity");
+        const entidadId = card.getAttribute("data-id");
+        try {
+            const resp = await fetch(
+                entidad === "menu" ? URL_MENU_CARTA : URL_PLATO_CARTA,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                    // Payload mínimo: así el toque nunca pisa precio ni descripción.
+                    body: JSON.stringify({ id: Number(entidadId), agotado: !!agotado }),
+                }
+            );
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success) {
+                throw new Error(data.message || "No se pudo actualizar el estado agotado.");
+            }
+            card.setAttribute("data-agotado", data.agotado ? "true" : "false");
+            pintarBotonAgotado(card);
+            refrescar();
+            avisar(
+                data.agotado
+                    ? "Marcado como agotado hoy. Sigue en la carta."
+                    : "Disponible otra vez en la carta.",
+                "success"
+            );
+        } catch (err) {
+            card.setAttribute("data-agotado", agotado ? "false" : "true");
+            pintarBotonAgotado(card);
+            refrescar();
+            avisar((err && err.message) || "No se pudo actualizar el estado agotado.", "error");
+        }
+    };
+
     /* ---------------- Precio + descripción ---------------- */
 
     const guardarDatos = async (card) => {
@@ -613,12 +697,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     tarjetas.forEach((card) => {
         card.style.opacity = tarjetaVisible(card) ? "1" : "0.55";
+        pintarBotonAgotado(card);
 
         const dropzone = card.querySelector(".carta-dropzone");
         const fileInput = card.querySelector(".carta-file-input");
         const btnCambiar = card.querySelector(".carta-btn-cambiar");
         const btnQuitar = card.querySelector(".carta-btn-quitar");
         const toggle = card.querySelector(".carta-toggle-visible");
+        const toggleAgotado = card.querySelector(".carta-toggle-agotado");
         const btnGuardar = card.querySelector(".carta-btn-guardar");
 
         if (fileInput) {
@@ -659,6 +745,11 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (toggle) {
             toggle.addEventListener("change", () => guardarVisible(card, toggle.checked));
+        }
+        if (toggleAgotado) {
+            toggleAgotado.addEventListener("click", () => {
+                guardarAgotado(card, !tarjetaAgotada(card));
+            });
         }
         if (btnGuardar) {
             btnGuardar.addEventListener("click", () => guardarDatos(card));

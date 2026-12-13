@@ -2396,6 +2396,15 @@ def _parsear_payload_carta_rapida(request):
             )
         cambios['visible_en_carta'] = visible
 
+    if 'agotado' in data:
+        agotado = data.get('agotado')
+        if not isinstance(agotado, bool):
+            return None, JsonResponse(
+                {'success': False, 'message': 'El campo agotado debe ser booleano.'},
+                status=400,
+            )
+        cambios['agotado'] = agotado
+
     if 'imagen_url' in data:
         imagen_valida, imagen_url = _validar_imagen_url(data.get('imagen_url'))
         if not imagen_valida:
@@ -2417,9 +2426,12 @@ def carta_rapida_plato(request):
     Edición rápida (JSON) de un plato desde la pestaña "Carta y Fotos".
 
     Acepta cualquier subconjunto de `valor`, `descripcion`, `nombre_publico`,
-    `visible_en_carta` e `imagen_url`. El tenant SIEMPRE sale del contexto: un
-    ID ajeno responde 404. `nombre` (etiqueta del POS y de la comanda térmica)
-    nunca se modifica desde aquí.
+    `visible_en_carta`, `agotado` e `imagen_url`. El tenant SIEMPRE sale del
+    contexto: un ID ajeno responde 404. `nombre` (etiqueta del POS y de la
+    comanda térmica) nunca se modifica desde aquí.
+
+    El interruptor "Agotado hoy" puede viajar solo en el payload (un toque del
+    cajero en el peak): los demás campos se preservan intactos.
     """
     cambios, error = _parsear_payload_carta_rapida(request)
     if error is not None:
@@ -2451,6 +2463,9 @@ def carta_rapida_plato(request):
     if 'visible_en_carta' in cambios:
         plato.visible_en_carta = cambios['visible_en_carta']
         campos.append('visible_en_carta')
+    if 'agotado' in cambios:
+        plato.agotado = cambios['agotado']
+        campos.append('agotado')
     if 'imagen_url' in cambios:
         plato.imagen_url = cambios['imagen_url']
         campos.append('imagen_url')
@@ -2467,6 +2482,7 @@ def carta_rapida_plato(request):
         'nombre_publico': plato.nombre_publico,
         'descripcion': plato.descripcion,
         'visible_en_carta': plato.visible_en_carta,
+        'agotado': plato.agotado,
         'imagen_url': plato.imagen_url,
         'message': 'Cambios guardados en la carta.',
     })
@@ -2478,7 +2494,7 @@ def carta_rapida_menu(request):
     Edición rápida (JSON) de un combo desde la pestaña "Carta y Fotos".
 
     Nunca toca la relación M2M `menu.platos`: solo precio, descripción,
-    visibilidad y foto.
+    visibilidad, "agotado hoy" y foto.
     """
     cambios, error = _parsear_payload_carta_rapida(request)
     if error is not None:
@@ -2507,6 +2523,9 @@ def carta_rapida_menu(request):
     if 'visible_en_carta' in cambios:
         menu.visible_en_carta = cambios['visible_en_carta']
         campos.append('visible_en_carta')
+    if 'agotado' in cambios:
+        menu.agotado = cambios['agotado']
+        campos.append('agotado')
     if 'imagen_url' in cambios:
         menu.imagen_url = cambios['imagen_url']
         campos.append('imagen_url')
@@ -2521,6 +2540,7 @@ def carta_rapida_menu(request):
         'precio_menus': int(menu.precio_menus),
         'descripcion': menu.descripcion,
         'visible_en_carta': menu.visible_en_carta,
+        'agotado': menu.agotado,
         'imagen_url': menu.imagen_url,
         'message': 'Cambios guardados en la carta.',
     })

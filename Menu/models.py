@@ -316,6 +316,14 @@ class Plato(models.Model):
         verbose_name="Visible en Carta Pública",
         help_text="Si está desactivado, no se publica en la carta web (insumos, extras de POS o platos de temporada)."
     )
+    agotado = models.BooleanField(
+        default=False,
+        verbose_name="Agotado hoy",
+        help_text=(
+            "Si es True, el plato sigue visible en la carta pública marcado como "
+            "agotado hoy y el bot bloquea pedidos sin decir que no se maneja."
+        )
+    )
     imagen_url = models.URLField(
         max_length=500,
         blank=True,
@@ -489,6 +497,14 @@ class Menu(models.Model):
         db_index=True,
         verbose_name="Visible en Carta Pública",
         help_text="Si está desactivado, no se publica en la carta web (promociones internas o de temporada)."
+    )
+    agotado = models.BooleanField(
+        default=False,
+        verbose_name="Agotado hoy",
+        help_text=(
+            "Si es True, el menú/combo aparece como agotado hoy en la carta pública "
+            "y el bot bloquea pedidos."
+        )
     )
     grupo = models.CharField(
         max_length=40,

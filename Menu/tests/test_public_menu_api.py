@@ -244,7 +244,7 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
                     set(plato),
                     {
                         "id", "numero_carta", "nombre", "nombre_pos", "precio",
-                        "categoria", "descripcion", "imagen_url",
+                        "categoria", "descripcion", "imagen_url", "agotado",
                     },
                 )
 
@@ -377,7 +377,7 @@ class PublicMenuGroupingTests(PublicMenuAPIBase):
             set(plato),
             {
                 "id", "numero_carta", "nombre", "nombre_pos", "precio", "categoria",
-                "descripcion", "imagen_url",
+                "descripcion", "imagen_url", "agotado",
             },
         )
         self.assertEqual(plato["precio"], 2500)
@@ -922,6 +922,22 @@ class CartaYFotosTabRenderTests(PublicMenuAPIBase):
         platos = list(resp.context["platos_carta_publica"])
         self.assertTrue(all(p.nombre.endswith("(Otro)") for p in platos))
 
+    def test_tab_expone_toggle_agotado_y_filtro(self):
+        Plato.all_objects.filter(
+            restaurante=self.tenant, nombre="Arroz Chaufán"
+        ).update(agotado=True)
+        Menu.all_objects.filter(
+            restaurante=self.tenant, nombre="Promo 2 Bao zi"
+        ).update(agotado=True)
+        resp = self.client.get(f"/r/{self.tenant.slug}/crud/?tab=carta_publica")
+
+        # Interruptor de 1 toque en cada tarjeta + chip de filtro con contador.
+        self.assertContains(resp, "carta-toggle-agotado")
+        self.assertContains(resp, "data-filtro=\"agotados\"")
+        # Ambos estados se reflejan en el atributo que lee el JS.
+        self.assertContains(resp, 'data-agotado="true"')
+        self.assertContains(resp, 'data-agotado="false"')
+
 
 class CartaRapidaPlatoTests(PublicMenuAPIBase):
     """`carta_rapida_plato`: RBAC, validaciones estrictas y actualización parcial."""
@@ -1114,6 +1130,238 @@ class CartaRapidaMenuTests(PublicMenuAPIBase):
         self.assertEqual(resp.status_code, 404)
         ajeno.refresh_from_db()
         self.assertEqual(ajeno.precio_menus, 2500)
+
+
+class PublicMenuAgotadoTests(PublicMenuAPIBase):
+    """`agotado` viaja en la carta pública sin excluir el item visible."""
+
+    def setUp(self):
+        self.url = "/api/public/menu/"
+
+    def _payload(self):
+        return self.client.get(self.url, {"slug": self.tenant.slug}).json()
+
+    def _plato(self, payload, numero_carta):
+        for seccion in payload["secciones"]:
+            for plato in seccion["platos"]:
+                if plato["numero_carta"] == numero_carta:
+                    return plato
+        return None
+
+    def _combo(self, payload, nombre):
+        for seccion in payload["secciones"]:
+            for combo in seccion["combos"]:
+                if combo["nombre"] == nombre:
+                    return combo
+        return None
+
+    def test_plato_agotado_sigue_publicado_con_flag_true(self):
+        Plato.all_objects.filter(
+            restaurante=self.tenant, numero_carta="3.1"
+        ).update(agotado=True)
+        payload = self._payload()
+
+        ficha = self._plato(payload, "3.1")
+        self.assertIsNotNone(ficha, "un plato agotado visible no puede desaparecer")
+        self.assertIs(ficha["agotado"], True)
+        # Precio, nombre y número siguen intactos.
+        self.assertEqual(ficha["precio"], 4900)
+        self.assertEqual(ficha["nombre"], "Colación Carne Mongoliana (Vacuno)")
+
+    def test_plato_disponible_emite_agotado_false(self):
+        payload = self._payload()
+        ficha = self._plato(payload, "3.1")
+        self.assertIn("agotado", ficha)
+        self.assertIs(ficha["agotado"], False)
+
+    def test_combo_agotado_sigue_publicado_con_flag_true(self):
+        Menu.all_objects.filter(
+            restaurante=self.tenant, nombre="Promo 2 Bao zi"
+        ).update(agotado=True)
+        payload = self._payload()
+
+        combo = self._combo(payload, "Promo 2 Bao zi")
+        self.assertIsNotNone(combo)
+        self.assertIs(combo["agotado"], True)
+        self.assertEqual(combo["precio"], 2500)
+
+    def test_agotado_no_resucita_ocultos_ni_archivados(self):
+        Plato.all_objects.filter(
+            restaurante=self.tenant, numero_carta="7.3"
+        ).update(agotado=True)
+        Plato.all_objects.filter(
+            restaurante=self.tenant, numero_carta="7.2"
+        ).update(agotado=True)
+        Menu.all_objects.filter(
+            restaurante=self.tenant, nombre="Promo Consomé + Bao zi"
+        ).update(agotado=True)
+        payload = self._payload()
+
+        self.assertIsNone(self._plato(payload, "7.3"))  # visible_en_carta=False
+        self.assertIsNone(self._plato(payload, "7.2"))  # activo=False
+        self.assertIsNone(self._combo(payload, "Promo Consomé + Bao zi"))
+
+    def test_agotado_aislado_por_tenant(self):
+        Plato.all_objects.filter(restaurante=self.tenant).update(agotado=True)
+        payload_otro = self.client.get(self.url, {"slug": self.otro.slug}).json()
+        for seccion in payload_otro["secciones"]:
+            for plato in seccion["platos"]:
+                self.assertIs(plato["agotado"], False)
+            for combo in seccion["combos"]:
+                self.assertIs(combo["agotado"], False)
+
+
+class CartaRapidaAgotadoPlatoTests(PublicMenuAPIBase):
+    """`carta_rapida_plato` alterna "agotado hoy" sin pisar otros campos."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("adminagp", "agp@agp.cl", "x")
+        self.url = "/r/mainch-carta/plato/carta-rapida/"
+        self.plato = Plato.all_objects.get(restaurante=self.tenant, nombre="Arroz Chaufán")
+
+    def _post(self, payload):
+        return self.client.post(
+            self.url, data=json.dumps(payload), content_type="application/json"
+        )
+
+    @_sin_storage_env()
+    def test_toggle_solo_con_agotado_no_pisa_precio_ni_textos(self):
+        Plato.all_objects.filter(id=self.plato.id).update(
+            descripcion="Arroz salteado", nombre_publico="Chaufán especial"
+        )
+        self.client.force_login(self.admin)
+
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            resp = self._post({"id": self.plato.id, "agotado": True})
+
+        self.assertEqual(resp.status_code, 200)
+        cuerpo = resp.json()
+        self.assertTrue(cuerpo["success"])
+        self.assertIs(cuerpo["agotado"], True)
+        webhook.assert_called_once()
+
+        self.plato.refresh_from_db()
+        self.assertTrue(self.plato.agotado)
+        # Nada más se toca: ni precio, ni nombre del POS, ni textos de la carta.
+        self.assertEqual(self.plato.valor, 2500)
+        self.assertEqual(self.plato.nombre, "Arroz Chaufán")
+        self.assertEqual(self.plato.nombre_publico, "Chaufán especial")
+        self.assertEqual(self.plato.descripcion, "Arroz salteado")
+        self.assertTrue(self.plato.visible_en_carta)
+
+    @_sin_storage_env()
+    def test_toggle_flip_y_webhook_por_cada_cambio(self):
+        self.client.force_login(self.admin)
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            self.assertIs(
+                self._post({"id": self.plato.id, "agotado": True}).json()["agotado"], True
+            )
+            self.assertIs(
+                self._post({"id": self.plato.id, "agotado": False}).json()["agotado"], False
+            )
+        self.assertEqual(webhook.call_count, 2)
+
+    @_sin_storage_env()
+    def test_agotado_no_booleano_devuelve_400(self):
+        self.client.force_login(self.admin)
+        for agotado in ("si", 1, 0, None, []):
+            with self.subTest(agotado=agotado):
+                self.assertEqual(
+                    self._post({"id": self.plato.id, "agotado": agotado}).status_code,
+                    400,
+                )
+        self.plato.refresh_from_db()
+        self.assertFalse(self.plato.agotado)
+
+    @_sin_storage_env()
+    def test_agotado_de_otro_tenant_devuelve_404(self):
+        ajeno = Plato.all_objects.get(
+            restaurante=self.otro, nombre="Arroz Chaufán (Otro)"
+        )
+        self.client.force_login(self.admin)
+        resp = self._post({"id": ajeno.id, "agotado": True})
+        self.assertEqual(resp.status_code, 404)
+        ajeno.refresh_from_db()
+        self.assertFalse(ajeno.agotado)
+
+    @_sin_storage_env()
+    def test_respuesta_incluye_agotado_sin_cambios(self):
+        self.client.force_login(self.admin)
+        resp = self._post({"id": self.plato.id, "valor": 3200})
+        self.assertEqual(resp.status_code, 200)
+        self.assertIs(resp.json()["agotado"], False)
+
+
+class CartaRapidaAgotadoMenuTests(PublicMenuAPIBase):
+    """`carta_rapida_menu` alterna "agotado hoy" preservando la M2M."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser("adminagm", "agm@agm.cl", "x")
+        self.url = "/r/mainch-carta/menu/carta-rapida/"
+        self.menu = Menu.all_objects.get(restaurante=self.tenant, nombre="Promo 2 Bao zi")
+
+    def _post(self, payload):
+        return self.client.post(
+            self.url, data=json.dumps(payload), content_type="application/json"
+        )
+
+    @_sin_storage_env()
+    def test_toggle_solo_con_agotado_preserva_resto(self):
+        Menu.all_objects.filter(id=self.menu.id).update(descripcion="2 bao zi a elección")
+        platos_antes = list(self.menu.platos.values_list("id", flat=True))
+        self.client.force_login(self.admin)
+
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            resp = self._post({"id": self.menu.id, "agotado": True})
+
+        self.assertEqual(resp.status_code, 200)
+        cuerpo = resp.json()
+        self.assertIs(cuerpo["agotado"], True)
+        webhook.assert_called_once()
+
+        self.menu.refresh_from_db()
+        self.assertTrue(self.menu.agotado)
+        self.assertEqual(self.menu.precio_menus, 2500)
+        self.assertEqual(self.menu.descripcion, "2 bao zi a elección")
+        self.assertTrue(self.menu.visible_en_carta)
+        self.assertEqual(
+            list(self.menu.platos.values_list("id", flat=True)), platos_antes
+        )
+
+    @_sin_storage_env()
+    def test_toggle_flip_menu(self):
+        self.client.force_login(self.admin)
+        with patch("Menu.views.notify_chatbot_menu_changed") as webhook:
+            self.assertIs(
+                self._post({"id": self.menu.id, "agotado": True}).json()["agotado"], True
+            )
+            self.assertIs(
+                self._post({"id": self.menu.id, "agotado": False}).json()["agotado"], False
+            )
+        self.assertEqual(webhook.call_count, 2)
+
+    @_sin_storage_env()
+    def test_agotado_no_booleano_devuelve_400(self):
+        self.client.force_login(self.admin)
+        for agotado in ("si", 1, 0, None):
+            with self.subTest(agotado=agotado):
+                self.assertEqual(
+                    self._post({"id": self.menu.id, "agotado": agotado}).status_code,
+                    400,
+                )
+        self.menu.refresh_from_db()
+        self.assertFalse(self.menu.agotado)
+
+    @_sin_storage_env()
+    def test_agotado_de_otro_tenant_devuelve_404(self):
+        ajeno = Menu.all_objects.get(
+            restaurante=self.otro, nombre="Promo 2 Bao zi (Otro)"
+        )
+        self.client.force_login(self.admin)
+        resp = self._post({"id": ajeno.id, "agotado": True})
+        self.assertEqual(resp.status_code, 404)
+        ajeno.refresh_from_db()
+        self.assertFalse(ajeno.agotado)
 
 
 class NotifyChatbotTests(TestCase):

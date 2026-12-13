@@ -94,6 +94,7 @@ def _serializar_plato(plato):
         "categoria": plato.categoria.nombre if plato.categoria_id else "",
         "descripcion": _descripcion_publica(plato.descripcion),
         "imagen_url": plato.imagen_url or "",
+        "agotado": bool(plato.agotado),
     }
 
 
@@ -111,6 +112,9 @@ def _platos_por_categoria(restaurante, categorias_ids):
     visibles de la carta, cada uno con su propia ficha (sin agrupar variantes).
 
     Los platos archivados (`activo=False`) quedan excluidos por el filtro.
+    Un plato `agotado=True` con `visible_en_carta=True` SÍ se publica: el
+    indicador viaja en la ficha para que la carta y el bot lo muestren agotado
+    hoy sin decir que no se maneja.
     """
     platos = list(
         Plato.objects.filter(
@@ -165,6 +169,7 @@ def build_public_menu_payload(restaurante) -> dict:
             "platos": [plato.nombre for plato in combo.platos.all()],
             "detalle": combo.descripcion or "",
             "imagen_url": combo.imagen_url or "",
+            "agotado": bool(combo.agotado),
         })
 
     secciones = []
