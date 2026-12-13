@@ -99,6 +99,28 @@
             font-size: 0.9em;
             margin: 2px 0;
         }
+        .banner-modificada {
+            margin: 4px 0;
+            padding: 4px 2px;
+            border: 2px solid #000;
+            background: #000;
+            color: #fff;
+            font-weight: 900;
+            font-size: 1em;
+            letter-spacing: 0.5px;
+            text-align: center;
+        }
+        .cambios-block {
+            margin: 4px 0;
+            border: 1px dashed #000;
+            padding: 3px 4px;
+            font-size: 0.9em;
+        }
+        .cambios-titulo {
+            font-weight: 900;
+            text-align: center;
+            margin-bottom: 2px;
+        }
         .item-row {
             margin: 5px 0;
         }
@@ -157,6 +179,12 @@
             <div style="font-size: 0.85em;">Comanda de Pedido</div>
             <div class="divider-double"></div>
             <div class="order-badge">ORDEN #{{ orden.id }}</div>
+            {% if orden.editada %}
+            <div class="banner-modificada">
+                *** COMANDA MODIFICADA {% if orden.veces_editada > 1 %}(v{{ orden.veces_editada }}){% endif %} ***
+                {% if orden.ultima_edicion %}<br>{{ orden.ultima_edicion|date:"H:i" }}{% endif %}
+            </div>
+            {% endif %}
             <div class="divider-dashed"></div>
         </div>
 
@@ -177,7 +205,22 @@
                 <span>Pago: <strong>{{ orden.tipo_pago }}</strong></span>
             </div>
             {% endif %}
+            {% if orden.detalles_entrega %}
+            <div class="meta-line">
+                <span>Entrega:</span>
+                <span><strong>{{ orden.detalles_entrega }}</strong></span>
+            </div>
+            {% endif %}
         </div>
+
+        {% if cambios_formateados %}
+        <div class="cambios-block">
+            <div class="cambios-titulo">CAMBIOS RECIENTES</div>
+            {% for cambio in cambios_formateados %}
+            <div class="meta-line"><span>{{ cambio }}</span></div>
+            {% endfor %}
+        </div>
+        {% endif %}
 
         <div class="divider-dashed"></div>
         <div class="text-center text-bold" style="font-size: 0.9em;">DETALLE DE ITEMS</div>

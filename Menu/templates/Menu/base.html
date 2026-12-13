@@ -396,9 +396,9 @@
                 }
             },
 
-            async printViaLocalAgent(ordenId) {
+            async printViaLocalAgent(ordenId, options = {}) {
                 const datos = await this.fetchOrdenData(ordenId);
-                const bytes = this.buildEscPosFromData(datos);
+                const bytes = this.buildEscPosFromData(datos, options);
                 await this.printRawViaLocalAgent(bytes);
 
                 if (window.showToast) {
@@ -510,6 +510,19 @@
                 bytes.push(ESC, 0x45, 0x00);
 
                 bytes.push(...encode(`COMANDA #${datos.id}\n`));
+
+                if (datos.editada) {
+                    const etiquetaMod = (datos.veces_editada && datos.veces_editada > 1)
+                        ? `*** MODIFICADA (v${datos.veces_editada}) ***`
+                        : "*** COMANDA MODIFICADA ***";
+                    bytes.push(ESC, 0x45, 0x01); // Negrita
+                    bytes.push(...encode(`${etiquetaMod}\n`));
+                    if (datos.ultima_edicion) {
+                        bytes.push(...encode(`Editada: ${datos.ultima_edicion}\n`));
+                    }
+                    bytes.push(ESC, 0x45, 0x00);
+                }
+
                 bytes.push(...encode(`${datos.fecha}\n`));
                 bytes.push(...encode("--------------------------------\n"));
 
@@ -517,9 +530,21 @@
                 bytes.push(ESC, 0x61, 0x00);
                 if (datos.cliente) bytes.push(...encode(`Cliente: ${datos.cliente}\n`));
                 if (datos.mesa) bytes.push(...encode(`Mesa: ${datos.mesa}\n`));
+                if (datos.detalles_entrega) bytes.push(...encode(`Entrega: ${datos.detalles_entrega}\n`));
                 bytes.push(...encode(`Servicio: ${datos.tipo_servicio || "Mostrador"}\n`));
                 bytes.push(...encode(`Pago: ${datos.tipo_pago || "Por definir"}\n`));
                 bytes.push(...encode("--------------------------------\n"));
+
+                // Cambios aplicados en la última edición (antes del detalle completo).
+                if (datos.editada && Array.isArray(datos.cambios) && datos.cambios.length) {
+                    bytes.push(ESC, 0x45, 0x01); // Negrita
+                    bytes.push(...encode("CAMBIOS:\n"));
+                    bytes.push(ESC, 0x45, 0x00);
+                    for (const c of datos.cambios) {
+                        bytes.push(...encode(`${String(c).substring(0, 32)}\n`));
+                    }
+                    bytes.push(...encode("--------------------------------\n"));
+                }
 
                 // Items
                 if (datos.items && datos.items.length) {
@@ -631,7 +656,7 @@
             },
 
             // ---- Motor 1: WebUSB directo (ESC/POS raw) ----
-            async printViaWebUSB(ordenId) {
+            async printViaWebUSB(ordenId, options = {}) {
                 const datos = await this.fetchOrdenData(ordenId);
                 const device = await this.getDevice();
                 if (!device) {
@@ -647,7 +672,7 @@
                     throw new Error("No se encontró endpoint de salida USB en la impresora.");
                 }
 
-                const payload = this.buildEscPosFromData(datos);
+                const payload = this.buildEscPosFromData(datos, options);
                 await device.transferOut(outEndpoint.endpointNumber, payload);
 
                 if (window.showToast) {
@@ -657,7 +682,7 @@
             },
 
             // ---- Motor 2: Web Serial / COM (ESC/POS raw) ----
-            async printViaWebSerial(ordenId, baudRate = 9600) {
+            async printViaWebSerial(ordenId, baudRate = 9600, options = {}) {
                 if (!navigator.serial) {
                     throw new Error("Web Serial no está disponible en este navegador. Use Chrome o Edge.");
                 }
@@ -677,7 +702,7 @@
 
                 const writer = port.writable.getWriter();
                 try {
-                    await writer.write(this.buildEscPosFromData(datos));
+                    await writer.write(this.buildEscPosFromData(datos, options));
                     await writer.ready;
                 } finally {
                     writer.releaseLock();
@@ -731,7 +756,7 @@
             },
 
             // ---- Dispatcher con fallback en cascada: Local -> WebUSB -> Serial -> Iframe ----
-            async printOrderDirectly(ordenId) {
+            async printOrderDirectly(ordenId, options = {}) {
                 if (!ordenId) return false;
 
                 const modo = (localStorage.getItem("mainch_impresion_modo") || "webusb").toLowerCase();
@@ -749,7 +774,7 @@
                 // Motor 0: Puente Local Windows (sin diálogos ni permisos del navegador).
                 if (localStorage.getItem("mainch_local_agent_enabled") !== "0") {
                     try {
-                        return await this.printViaLocalAgent(ordenId);
+                        return await this.printViaLocalAgent(ordenId, options);
                     } catch (err) {
                         console.warn("Puente local no disponible, se intentan los motores del navegador:", err);
                     }
@@ -758,7 +783,7 @@
                 // Modo explícito: Web Serial
                 if (modo === "serial") {
                     try {
-                        return await this.printViaWebSerial(ordenId);
+                        return await this.printViaWebSerial(ordenId, 9600, options);
                     } catch (err) {
                         console.error("Fallo Web Serial:", err);
                         if (window.showToast) {
@@ -775,7 +800,7 @@
 
                 // Modo por defecto: WebUSB con fallback automático
                 try {
-                    return await this.printViaWebUSB(ordenId);
+                    return await this.printViaWebUSB(ordenId, options);
                 } catch (err) {
                     if (esAccesoDenegado(err)) {
                         console.warn("WebUSB bloqueado por el driver del sistema (Access denied). Iniciando fallback...");
@@ -783,7 +808,7 @@
                             window.showToast("WebUSB bloqueado por el driver de Windows. Reintentando por Web Serial...", "warning", 5000);
                         }
                         try {
-                            return await this.printViaWebSerial(ordenId);
+                            return await this.printViaWebSerial(ordenId, 9600, options);
                         } catch (serialErr) {
                             console.warn("Fallback Web Serial también falló:", serialErr);
                         }

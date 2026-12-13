@@ -18,6 +18,56 @@
         </div>
     </div>
 
+    {% if modo_edicion %}
+    <!-- Banner de Modo Edición (orden En curso precargada desde el KDS) -->
+    <div id="banner-modo-edicion" class="mb-3 rounded-xl border-2 border-amber-400 bg-amber-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+        <div class="flex items-start gap-2 min-w-0">
+            <span class="shrink-0 inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500 text-white">
+                <i data-lucide="pencil-line" class="w-4 h-4"></i>
+            </span>
+            <div class="min-w-0">
+                <p class="text-sm font-black text-amber-900 leading-tight flex flex-wrap items-center gap-1.5">
+                    <span>Editando Orden #{{ orden_editando.id }}</span>
+                    {% if orden_editando.editada %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-600 text-white"
+                              title="Esta orden ya fue editada previamente">
+                            Editada{% if orden_editando.veces_editada > 1 %} x{{ orden_editando.veces_editada }}{% endif %}
+                        </span>
+                    {% endif %}
+                </p>
+                <p class="text-[11px] font-semibold text-amber-800 mt-0.5">
+                    En curso &middot; Canal: {{ orden_editando.get_canal_venta_display }}
+                </p>
+            </div>
+        </div>
+        <a href="{% if url_kds %}{{ url_kds }}{% else %}{% url 'Menu:inicio' %}{% endif %}"
+           class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition no-underline focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-700">
+            <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+            <span>Cancelar y volver a Cocina</span>
+        </a>
+    </div>
+    {% endif %}
+
+    <!-- Alerta de error accesible del POS -->
+    <div id="pos-error-alert"
+         role="alert"
+         aria-live="assertive"
+         class="hidden mb-3 rounded-xl border-2 border-rose-300 bg-rose-50 px-3 py-2 text-rose-800"
+         style="display:none;">
+        <div class="flex items-start gap-2">
+            <i data-lucide="alert-octagon" class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true"></i>
+            <div class="min-w-0 flex-1">
+                <p id="pos-error-mensaje" class="text-xs font-bold leading-snug"></p>
+                <a id="pos-error-kds-link"
+                   href="{% if url_kds %}{{ url_kds }}{% else %}{% url 'Menu:inicio' %}{% endif %}"
+                   class="inline-flex items-center gap-1 mt-1 text-[11px] font-black text-rose-900 underline hover:no-underline">
+                    <i data-lucide="arrow-left" class="w-3 h-3" aria-hidden="true"></i>
+                    <span>Volver a Cocina (KDS)</span>
+                </a>
+            </div>
+        </div>
+    </div>
+
     <!-- Layout 3/4 catálogo + 1/4 carrito -->
     <div class="pos-grid">
 
@@ -92,7 +142,8 @@
                              data-precio="{{ plato.valor }}"
                              data-precio-base="{{ plato.valor }}"
                              data-category-id="{{ plato.categoria_id|default:'sin-categoria' }}"
-                             data-numero="{{ plato.numero_carta|default:'' }}">
+                             data-numero="{{ plato.numero_carta|default:'' }}"
+                             data-agotado="{% if plato.agotado %}1{% else %}0{% endif %}">
                             <div class="flex items-start justify-between gap-1.5">
                                 <div class="min-w-0 flex-1 text-xs font-bold text-slate-900 leading-snug break-words">
                                     {% if plato.numero_carta %}<span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-mono font-bold text-[10px] leading-none align-middle">#{{ plato.numero_carta }}</span>{% endif %}{{ plato.nombre }}
@@ -136,7 +187,8 @@
                                  data-precio="{{ menu.precio_menus }}"
                                  data-precio-base="{{ menu.precio_menus }}"
                                  data-category-id="combos"
-                                 data-numero="">
+                                 data-numero=""
+                                 data-agotado="{% if menu.agotado %}1{% else %}0{% endif %}">
                                 <div class="flex items-start justify-between gap-1.5">
                                     <div class="min-w-0 flex-1 text-xs font-bold text-slate-900 leading-snug break-words">
                                         <span class="inline-block mr-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-bold text-[10px] uppercase leading-none align-middle">Combo</span>{{ menu.nombre }}
@@ -201,7 +253,7 @@
                 </div>
 
                 <!-- Formulario de Metadatos de la Orden -->
-                <form id="orden-form" method="POST" action="{% url 'Menu:crear_orden' %}" class="flex-1 min-h-0 flex flex-col gap-2">
+                <form id="orden-form" method="POST" action="{% if modo_edicion %}{{ url_guardar_edicion }}{% else %}{% url 'Menu:crear_orden' %}{% endif %}" class="flex-1 min-h-0 flex flex-col gap-2">
                     {% csrf_token %}
 
                     <!-- Cliente -->
@@ -213,7 +265,9 @@
                                id="cliente"
                                name="cliente"
                                required
+                               maxlength="255"
                                placeholder="Ej: Mesa 4, Juan Pérez..."
+                               value="{% if modo_edicion %}{{ orden_editando.cliente }}{% endif %}"
                                class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
                     </div>
 
@@ -222,11 +276,16 @@
                         <label for="canal_venta" class="block text-[11px] font-bold text-slate-700 mb-0.5">
                             Canal
                         </label>
-                        <select id="canal_venta" name="canal_venta" class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                        <select id="canal_venta" name="canal_venta"
+                                {% if modo_edicion %}disabled aria-describedby="canal-edicion-ayuda"{% endif %}
+                                class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed">
                             {% for canal, desc in canales_ventas %}
-                                <option value="{{ canal }}">{{ desc }}</option>
+                                <option value="{{ canal }}"{% if modo_edicion and orden_editando.canal_venta == canal %} selected{% endif %}>{{ desc }}</option>
                             {% endfor %}
                         </select>
+                        {% if modo_edicion %}
+                            <p id="canal-edicion-ayuda" class="mt-0.5 text-[10px] font-semibold text-slate-500">Canal fijo durante la edición.</p>
+                        {% endif %}
                         <p id="hint-pago-plataforma" style="display:none; margin-top:4px; padding:3px 6px; border-radius:6px; background:#e0f2fe; border:1px solid #7dd3fc; color:#075985; font-size:10px; font-weight:700; line-height:1.25;">Pago gestionado por plataforma (no suma a efectivo en caja)</p>
                     </div>
 
@@ -252,6 +311,22 @@
                     </div>
                     {% endif %}
 
+                    <!-- Notas / Detalles de entrega (se imprimen en la comanda) -->
+                    <div>
+                        <label for="detalles_entrega" class="block text-[11px] font-bold text-slate-700 mb-0.5">
+                            Notas / Detalles de entrega
+                        </label>
+                        <input type="text"
+                               id="detalles_entrega"
+                               name="detalles_entrega"
+                               maxlength="255"
+                               placeholder="Ej: Sin cebolla, depto 402..."
+                               aria-describedby="detalles-entrega-ayuda"
+                               value="{% if modo_edicion and orden_editando.detalles_entrega %}{{ orden_editando.detalles_entrega }}{% endif %}"
+                               class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
+                        <p id="detalles-entrega-ayuda" class="mt-0.5 text-[10px] text-slate-500">Se imprime en la comanda de cocina.</p>
+                    </div>
+
                     <!-- Descuento automático por promociones del canal (solo lectura) -->
                     <div id="row-promo-canal" class="flex justify-between items-center text-[11px] text-emerald-700 font-semibold" style="display:none;">
                         <span>Promo canal</span>
@@ -272,7 +347,7 @@
                                    name="descuento"
                                    min="0"
                                    step="100"
-                                   value="0"
+                                   value="{% if modo_edicion and orden_editando.descuento and orden_editando.descuento > 0 %}{{ orden_editando.descuento|floatformat:0 }}{% else %}0{% endif %}"
                                    placeholder="0"
                                    class="w-full pl-5 pr-2 py-1.5 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
                         </div>
@@ -324,7 +399,7 @@
                             id="confirmar-orden"
                             class="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-lg shadow-md transition flex items-center justify-center gap-1.5 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-emerald-500">
                         <i data-lucide="check-circle" class="w-4 h-4"></i>
-                        <span>Confirmar y Enviar a Cocina</span>
+                        <span>{% if modo_edicion %}Guardar Cambios y Reenviar a Cocina{% else %}Confirmar y Enviar a Cocina{% endif %}</span>
                     </button>
 
                 </form>
@@ -386,6 +461,7 @@
 
 <!-- Precios y promociones por canal (price tiers) resueltos en backend -->
 {{ precios_canales_json|json_script:"precios-canales-data" }}
+{% if modo_edicion %}{{ orden_editando_json|json_script:"orden-editando-data" }}{% endif %}
 
 <!-- Motor de Cálculo Dinámico y Envío Asíncrono POS (F13, F14, F15) -->
 <script>
@@ -395,6 +471,9 @@
     const TURNO_ABIERTO_INICIAL = {{ turno_abierto|yesno:"true,false" }};
     const MODULO_SALONES_MESAS = {{ modulos.salones_mesas|yesno:"true,false" }};
     const MODULO_CAJEROS = {{ modulos.cajeros|yesno:"true,false" }};
+    const MODO_EDICION = {% if modo_edicion %}true{% else %}false{% endif %};
+    const FORM_SUBMIT_URL = "{% if modo_edicion %}{{ url_guardar_edicion }}{% else %}/pedidos/crear/{% endif %}";
+    const KDS_URL = "{% if url_kds %}{{ url_kds }}{% else %}{% url 'Menu:inicio' %}{% endif %}";
 
     // Mapa de price tiers por canal: { plato: {id: {canal: tier}}, menu: {...} }
     const PRECIOS_CANALES = (function () {
@@ -428,9 +507,29 @@
         // Carrito en memoria: { key: { tipo, id, nombre, valor, cantidad } }
         let cart = {};
 
+        // Cantidad original por ítem en la orden editada: tope para productos agotados.
+        const CANTIDAD_ORIGINAL_EDICION = {};
+
+        // Datos de la orden precargada (solo en modo edición).
+        const ORDEN_EDITANDO = (function () {
+            if (!MODO_EDICION) return null;
+            try {
+                const nodo = document.getElementById("orden-editando-data");
+                if (!nodo) return null;
+                const data = JSON.parse(nodo.textContent || "null");
+                return data && typeof data === "object" ? data : null;
+            } catch (e) {
+                console.warn("No se pudieron leer los datos de la orden en edición:", e);
+                return null;
+            }
+        })();
+
         const clienteInput = document.getElementById("cliente");
         const canalVentaSelect = document.getElementById("canal_venta");
         const descuentoInput = document.getElementById("descuento");
+        const detallesEntregaInput = document.getElementById("detalles_entrega");
+        const errorAlert = document.getElementById("pos-error-alert");
+        const errorMensaje = document.getElementById("pos-error-mensaje");
         const listaPlatos = document.getElementById("lista-platos-seleccionados");
         const subtotalSpan = document.getElementById("subtotal-pedido");
         const descuentoSpan = document.getElementById("descuento-pedido");
@@ -444,6 +543,25 @@
         const tabButtons = document.querySelectorAll(".tab-btn");
 
         let activeCategoryId = "todos";
+
+        // Alerta inline accesible (errores críticos, ej. 409 orden ya completada).
+        function mostrarErrorPos(mensaje) {
+            if (!errorAlert || !errorMensaje) return;
+            errorMensaje.textContent = mensaje || "No se pudo guardar la orden.";
+            errorAlert.style.display = "block";
+            errorAlert.classList.remove("hidden");
+            if (window.lucide) lucide.createIcons({ root: errorAlert });
+            if (typeof errorAlert.scrollIntoView === "function") {
+                errorAlert.scrollIntoView({ block: "nearest" });
+            }
+        }
+
+        function ocultarErrorPos() {
+            if (!errorAlert) return;
+            errorAlert.style.display = "none";
+            errorAlert.classList.add("hidden");
+        }
+
 
         function getCsrfToken() {
             const tokenInput = document.querySelector("[name=csrfmiddlewaretoken]");
@@ -474,6 +592,14 @@
                         selectArea.appendChild(opt);
                     }
                 });
+                // Modo edición: preseleccionar el área de la orden original.
+                if (ORDEN_EDITANDO && ORDEN_EDITANDO.area_id) {
+                    const valor = String(ORDEN_EDITANDO.area_id);
+                    if (selectArea.querySelector(`option[value="${valor}"]`)) {
+                        selectArea.value = valor;
+                    }
+                }
+                renderMesas();
             } catch (e) {
                 console.error("Error cargando áreas:", e);
             }
@@ -503,6 +629,14 @@
                     opt.textContent = `Mesa ${m.numero} (${m.estado})`;
                     selectMesa.appendChild(opt);
                 });
+
+            // Modo edición: preseleccionar la mesa de la orden original.
+            if (ORDEN_EDITANDO && ORDEN_EDITANDO.mesa_id) {
+                const valor = String(ORDEN_EDITANDO.mesa_id);
+                if (selectMesa.querySelector(`option[value="${valor}"]`)) {
+                    selectMesa.value = valor;
+                }
+            }
         }
 
         if (selectArea && selectMesa) {
@@ -677,8 +811,24 @@
             const key = `${tipo}_${id}`;
 
             if (cart[key]) {
+                if (MODO_EDICION && cart[key].agotado && cart[key].cantidad >= (cart[key].cantidad_original || 0)) {
+                    if (window.showToast) {
+                        window.showToast("Este producto está agotado y no puede agregarse ni aumentarse.", "warning");
+                    }
+                    return;
+                }
                 cart[key].cantidad += 1;
             } else {
+                // Producto agotado: solo puede re-agregarse si la orden original ya lo tenía.
+                const topeOrig = CANTIDAD_ORIGINAL_EDICION[key] || 0;
+                const esAgotado = MODO_EDICION && card.dataset.agotado === "1";
+                if (esAgotado && topeOrig <= 0) {
+                    if (window.showToast) {
+                        window.showToast("Este producto está agotado y no puede agregarse ni aumentarse.", "warning");
+                    }
+                    return;
+                }
+
                 const canal = canalVentaSelect ? (canalVentaSelect.value || "Local") : "Local";
                 const info = obtenerPrecioYPromo(tipo, id, valorBase, canal);
                 cart[key] = {
@@ -692,6 +842,10 @@
                     etiqueta_promocion: info.etiqueta_promocion,
                     cantidad: 1,
                 };
+                if (esAgotado) {
+                    cart[key].agotado = true;
+                    cart[key].cantidad_original = topeOrig;
+                }
             }
 
             renderCart();
@@ -706,7 +860,15 @@
 
             if (btnInc) {
                 const key = btnInc.dataset.key;
-                if (cart[key]) cart[key].cantidad += 1;
+                if (cart[key]) {
+                    if (MODO_EDICION && cart[key].agotado && cart[key].cantidad >= (cart[key].cantidad_original || 0)) {
+                        if (window.showToast) {
+                            window.showToast("Este producto está agotado y no puede agregarse ni aumentarse.", "warning");
+                        }
+                        return;
+                    }
+                    cart[key].cantidad += 1;
+                }
             } else if (btnDec) {
                 const key = btnDec.dataset.key;
                 if (cart[key]) {
@@ -890,6 +1052,58 @@
             aplicarCanalSeleccionado();
         }
 
+        // 6-ter. Precarga del carrito en modo edición (orden En curso desde el KDS).
+        function precargarCarritoEdicion() {
+            if (!ORDEN_EDITANDO || !Array.isArray(ORDEN_EDITANDO.items)) return;
+
+            // El canal viene fijo desde la orden: refrescar precios/promos de ese canal.
+            if (canalVentaSelect && ORDEN_EDITANDO.canal_venta) {
+                canalVentaSelect.value = ORDEN_EDITANDO.canal_venta;
+            }
+            aplicarCanalSeleccionado();
+
+            ORDEN_EDITANDO.items.forEach(raw => {
+                const tipo = raw.tipo === "menu" ? "menu" : "plato";
+                const id = String(raw.id);
+                const key = `${tipo}_${id}`;
+                const fallbackPrecio = Number(raw.precio_unitario) || 0;
+
+                // Tarjeta real del catálogo (puede no existir si el ítem está oculto/agotado).
+                const card = document.querySelector(`.item-card[data-type="${tipo}"][data-id="${id}"]`);
+                const precioBase = card
+                    ? (parseFloat(card.dataset.precioBase) || fallbackPrecio)
+                    : fallbackPrecio;
+                const canal = (canalVentaSelect && canalVentaSelect.value) || "Local";
+                const info = card
+                    ? obtenerPrecioYPromo(tipo, id, precioBase, canal)
+                    : { precio: fallbackPrecio, tipo_promocion: "NINGUNA", valor_promocion: null, etiqueta_promocion: "" };
+
+                const cantidad = Math.max(0, parseInt(raw.cantidad, 10) || 0);
+                if (cantidad <= 0) return;
+
+                CANTIDAD_ORIGINAL_EDICION[key] = cantidad;
+
+                cart[key] = {
+                    tipo: tipo,
+                    id: id,
+                    nombre: raw.nombre || (card ? card.dataset.nombre : "") || `#${id}`,
+                    valor: info.precio,
+                    precio_base: precioBase,
+                    tipo_promocion: info.tipo_promocion,
+                    valor_promocion: info.valor_promocion,
+                    etiqueta_promocion: info.etiqueta_promocion,
+                    cantidad: cantidad,
+                    agotado: Boolean(raw.agotado),
+                    cantidad_original: cantidad,
+                };
+            });
+
+            renderCart();
+            calcularTotales();
+        }
+
+        if (MODO_EDICION) precargarCarritoEdicion();
+
         // 7. Sincronizar badges y resaltado de tarjetas con el carrito real
         function syncCardBadges() {
             document.querySelectorAll(".item-card").forEach(card => {
@@ -960,6 +1174,18 @@
                     leftDiv.appendChild(promoPill);
                 }
 
+                // Producto agotado en la orden original: aviso textual + tope de cantidad.
+                const topeAlcanzado = MODO_EDICION && item.agotado
+                    && item.cantidad >= (item.cantidad_original || 0);
+                if (MODO_EDICION && item.agotado) {
+                    const agotadoPill = document.createElement("span");
+                    agotadoPill.className = "inline-block mt-0.5 ml-1 px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wide";
+                    agotadoPill.style.cssText = "background:#fee2e2; color:#991b1b; border:1px solid #fca5a5;";
+                    agotadoPill.textContent = "Agotado";
+                    agotadoPill.title = "Producto agotado: no puede agregarse ni aumentarse.";
+                    leftDiv.appendChild(agotadoPill);
+                }
+
                 const controlsDiv = document.createElement("div");
                 controlsDiv.className = "flex items-center gap-1 shrink-0";
 
@@ -982,6 +1208,12 @@
                 btnInc.className = "btn-cart-inc w-5 h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center text-xs";
                 btnInc.dataset.key = key;
                 btnInc.textContent = "+";
+                if (topeAlcanzado) {
+                    btnInc.disabled = true;
+                    btnInc.classList.add("opacity-40", "cursor-not-allowed");
+                    btnInc.title = "Producto agotado";
+                    btnInc.setAttribute("aria-label", `No se puede aumentar ${item.nombre}: producto agotado`);
+                }
 
                 const btnRem = document.createElement("button");
                 btnRem.type = "button";
@@ -1056,6 +1288,21 @@
         }
 
         // 10. Envío Asíncrono de la Orden vía fetch() (F15)
+        const SUBMIT_LABEL = MODO_EDICION
+            ? "Guardar Cambios y Reenviar a Cocina"
+            : "Confirmar y Enviar a Cocina";
+        const SUBMIT_LABEL_ENVIANDO = MODO_EDICION
+            ? "Reenviando a Cocina..."
+            : "Enviando a Cocina...";
+
+        function restaurarBotonConfirmar() {
+            confirmarBtn.disabled = false;
+            confirmarBtn.innerHTML = '<i data-lucide="check-circle" class="w-4 h-4"></i><span></span>';
+            const span = confirmarBtn.querySelector("span");
+            if (span) span.textContent = SUBMIT_LABEL;
+            if (window.lucide) lucide.createIcons({ root: confirmarBtn });
+        }
+
         confirmarBtn.addEventListener("click", () => {
             if (MODULO_CAJEROS && !ES_ADMIN && confirmarBtn.disabled) {
                 const msgTurno = "Debe abrir un turno de caja para generar comandas";
@@ -1063,6 +1310,8 @@
                 else alert(msgTurno);
                 return;
             }
+
+            ocultarErrorPos();
 
             const cliente = clienteInput.value.trim();
             if (!cliente) {
@@ -1093,7 +1342,9 @@
             }));
 
             const mesaId = (MODULO_SALONES_MESAS && selectMesa) ? (selectMesa.value || "") : "";
-            const canalActual = canalVentaSelect ? (canalVentaSelect.value || "Local") : "Local";
+            const canalActual = MODO_EDICION && ORDEN_EDITANDO
+                ? (ORDEN_EDITANDO.canal_venta || "Local")
+                : (canalVentaSelect ? (canalVentaSelect.value || "Local") : "Local");
             // El tipo de pago se elige al confirmar la orden en KDS: no viaja en el payload.
 
             let tipoServicioPayload = mesaId ? "salon" : "mostrador";
@@ -1107,16 +1358,18 @@
                 canal_venta: canalActual,
                 // Solo el descuento manual: el backend calcula las promociones.
                 descuento: Math.max(0, parseFloat(descuentoInput.value) || 0),
+                detalles_entrega: (detallesEntregaInput ? (detallesEntregaInput.value || "") : "").trim(),
                 items: items,
                 mesa_id: mesaId || null,
                 tipo_servicio: tipoServicioPayload,
             };
 
             confirmarBtn.disabled = true;
-            confirmarBtn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Creando Orden...</span>';
+            confirmarBtn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>'
+                + (MODO_EDICION ? "Guardando Cambios..." : "Creando Orden...") + '</span>';
             if (window.lucide) lucide.createIcons({ root: confirmarBtn });
 
-            fetch("/pedidos/crear/", {
+            fetch(FORM_SUBMIT_URL, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -1126,25 +1379,42 @@
                 body: JSON.stringify(payload),
             })
             .then(res => res.json().then(data => ({ status: res.status, ok: res.ok, data })))
-            .then(async ({ ok, data }) => {
+            .then(async ({ status, ok, data }) => {
                 if (ok && data.success) {
-                    if (window.showToast) {
-                        window.showToast(`Orden #${data.orden_id} creada exitosamente ($${formatMiles(data.total)}).`, "success");
-                    }
+                    const sinCambios = MODO_EDICION && data.sin_cambios;
 
-                    // Reset form & cart
-                    cart = {};
-                    renderCart();
-                    calcularTotales();
-                    clienteInput.value = "";
-                    descuentoInput.value = "0";
+                    if (window.showToast) {
+                        if (sinCambios) {
+                            window.showToast("No se realizaron cambios en la orden.", "info");
+                        } else if (MODO_EDICION) {
+                            window.showToast(`Orden #${data.orden_id} actualizada y reenviada a cocina.`, "success");
+                        } else {
+                            window.showToast(`Orden #${data.orden_id} creada exitosamente ($${formatMiles(data.total)}).`, "success");
+                        }
+                    }
 
                     // Notify KDS board if listening in parent / same page
                     document.body.dispatchEvent(new Event("orderUpdated"));
 
+                    // Sin cambios reales: no reimprimir la comanda, solo volver al KDS.
+                    if (sinCambios) {
+                        window.location.href = KDS_URL;
+                        return;
+                    }
+
+                    if (!MODO_EDICION) {
+                        // Reset form & cart (solo en creación; en edición se vuelve al KDS)
+                        cart = {};
+                        renderCart();
+                        calcularTotales();
+                        clienteInput.value = "";
+                        descuentoInput.value = "0";
+                    }
+
                     // Bloquear doble envío mientras se imprime y redirige
                     confirmarBtn.disabled = true;
-                    confirmarBtn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Enviando a Cocina...</span>';
+                    confirmarBtn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>'
+                        + SUBMIT_LABEL_ENVIANDO + '</span>';
                     if (window.lucide) lucide.createIcons({ root: confirmarBtn });
 
                     // Auto-impresión inmediata (WebUSB / Serial / iframe silencioso)
@@ -1155,7 +1425,10 @@
                             // que el navegador no cancele la carga del iframe del ticket.
                             await Promise.race([
                                 Promise.resolve(
-                                    window.MainchDirectPrint.printOrderDirectly(data.orden_id)
+                                    window.MainchDirectPrint.printOrderDirectly(
+                                        data.orden_id,
+                                        MODO_EDICION ? { openDrawer: false } : undefined
+                                    )
                                 ).catch(err => {
                                     console.warn("Error en impresión directa:", err);
                                     return false;
@@ -1168,26 +1441,26 @@
                     }
 
                     // Redirección automática al KDS (cocina) una vez impreso el ticket
-                    const kdsUrl = "{% if url_kds %}{{ url_kds }}{% else %}{% url 'Menu:inicio' %}{% endif %}";
-                    window.location.href = kdsUrl;
+                    window.location.href = KDS_URL;
                     return;
-                } else {
-                    confirmarBtn.disabled = false;
-                    confirmarBtn.innerHTML = '<i data-lucide="check-circle" class="w-4 h-4"></i><span>Confirmar y Enviar a Cocina</span>';
-                    if (window.lucide) lucide.createIcons({ root: confirmarBtn });
+                }
 
-                    const errorMsg = (data && data.message) ? data.message : "Error al procesar la orden.";
-                    if (window.showToast) {
-                        window.showToast(errorMsg, "error");
-                    } else {
-                        alert(errorMsg);
-                    }
+                restaurarBotonConfirmar();
+
+                const errorMsg = (data && data.message) ? data.message : "Error al procesar la orden.";
+
+                // 409/403: la orden dejó de ser editable mientras se editaba (completada/entregada).
+                if (status === 409 || status === 403) {
+                    mostrarErrorPos(errorMsg);
+                }
+                if (window.showToast) {
+                    window.showToast(errorMsg, "error");
+                } else if (status !== 409 && status !== 403) {
+                    alert(errorMsg);
                 }
             })
             .catch(err => {
-                confirmarBtn.disabled = false;
-                confirmarBtn.innerHTML = '<i data-lucide="check-circle" class="w-4 h-4"></i><span>Confirmar y Enviar a Cocina</span>';
-                if (window.lucide) lucide.createIcons({ root: confirmarBtn });
+                restaurarBotonConfirmar();
                 console.error("Error en submit POS:", err);
                 if (window.showToast) {
                     window.showToast("Error de conexión al enviar el pedido.", "error");

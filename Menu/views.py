@@ -4,7 +4,7 @@ from django.conf import settings
 from .models import (
     Plato, Orden, Menu, OrdenItem, Insumo, RecetaItem, MovimientoStock,
     Restaurante, PlatoPrecioCanal, MenuPrecioCanal, Terminal, Cajero, TurnoCaja,
-    Mesa, Area, CredencialRestaurante, Categoria, get_restaurante_de_usuario,
+    Mesa, Area, CredencialRestaurante, Categoria, Pago, get_restaurante_de_usuario,
     PROMO_CHOICES, PROMO_NINGUNA
 )
 from django.http import JsonResponse, Http404, HttpResponseForbidden, HttpResponse
@@ -16,6 +16,11 @@ import os
 import hashlib
 import re
 from .utils import imprimir_comanda
+from .services.order_edit_service import (
+    OrderEditError,
+    editar_orden_en_curso,
+    validar_orden_editable,
+)
 from .public_menu import (
     build_public_menu_payload,
     notify_chatbot_menu_changed,
@@ -27,8 +32,9 @@ from itertools import groupby
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from django.db.models import (
     Sum, Count, Q, F, Value, DecimalField, IntegerField, Subquery, OuterRef,
-    ExpressionWrapper
+    ExpressionWrapper, Exists
 )
+from django.urls import reverse
 from datetime import datetime, timedelta, date
 from django.db.models.functions import TruncDay, Coalesce
 from collections import Counter
@@ -41,6 +47,7 @@ from Menu.services.pricing_service import (
     validar_promocion_campos,
 )
 from Menu.services.uber_eats_service import sincronizar_estado_tienda_por_turno
+from Menu.services.order_edit_service import formatear_resumen_cambio
 from Menu.module_gates import module_required
 from src.ai_forecast.config import detectar_configuracion_ia
 
@@ -430,14 +437,23 @@ def inicio(request):
 
     kds_qs = (
         Orden.objects.filter(restaurante=restaurante, estado=Orden.ESTADO_EN_CURSO)
+        .annotate(
+            tiene_pagos=Exists(
+                Pago.all_objects.filter(orden_id=OuterRef('pk'), restaurante=restaurante)
+            )
+        )
         .order_by('fecha', 'hora', 'id')
     )
 
     # Firma barata del tablero KDS: una sola consulta liviana sobre columnas locales.
+    # Incluye metadatos de edición y pagos para que cualquier cambio (aunque sea un
+    # intercambio de platos del mismo precio) invalide el polling HTMX.
     firma = hashlib.md5()
     for fila in kds_qs.values_list(
         'id', 'estado', 'canal_venta', 'tipo_pago',
         'monto_total', 'mesa_id', 'cliente', 'hora',
+        'editada', 'veces_editada', 'ultima_edicion',
+        'detalles_entrega', 'tiene_pagos',
     ):
         firma.update(repr(fila).encode('utf-8'))
     kds_sig = firma.hexdigest()
@@ -699,6 +715,97 @@ def eliminar_orden(request, id=None):
 # -------------------------- GENERAR ORDENES Y VERLAS --------------------
 
 # Crear una Orden
+def _build_pos_context(request, restaurante):
+    """
+    Construye el contexto compartido del POS (catálogo, canales y price tiers).
+
+    Lo consumen por igual ``crear_orden`` (modo creación) y ``editar_orden``
+    (modo edición), de modo que no exista código de catálogo/precios duplicado.
+    """
+    platos_qs = Plato.objects.filter(
+        restaurante=restaurante, activo=True
+    ).select_related('categoria')
+    platos_list = list(platos_qs)
+    menus = Menu.objects.filter(restaurante=restaurante).prefetch_related('platos').order_by('nombre')
+
+    # Compatibilidad Phase 1: el template actual consume platos_por_letra.
+    platos_por_letra = {
+        letra: list(grupo)
+        for letra, grupo in groupby(
+            sorted(platos_list, key=lambda p: (p.nombre or '').lower()),
+            key=lambda x: (x.nombre or '?')[0].upper(),
+        )
+    }
+    menus_por_letra = {letra: list(grupo) for letra, grupo in groupby(menus, key=lambda x: x.nombre[0].upper())}
+    categorias = list(
+        Categoria.objects.filter(restaurante=restaurante, activo=True)
+        .annotate(total_platos=Count('platos', filter=Q(platos__activo=True)))
+        .order_by('orden', 'nombre')
+    )
+
+    # Agrupación por categoría respetando el orden configurado por el tenant.
+    platos_por_categoria_id = {}
+    platos_sin_categoria = []
+    for plato in platos_list:
+        if plato.categoria_id:
+            platos_por_categoria_id.setdefault(plato.categoria_id, []).append(plato)
+        else:
+            platos_sin_categoria.append(plato)
+
+    platos_por_categoria = []
+    for categoria in categorias:
+        platos_categoria = platos_por_categoria_id.get(categoria.id) or []
+        if not platos_categoria:
+            continue
+        platos_por_categoria.append({
+            "id": categoria.id,
+            "nombre": categoria.nombre,
+            "orden": categoria.orden,
+            "platos": sorted(platos_categoria, key=_plato_sort_key),
+        })
+
+    if platos_sin_categoria:
+        platos_por_categoria.append({
+            "id": "sin-categoria",
+            "nombre": "Otros",
+            "orden": 999999,
+            "platos": sorted(platos_sin_categoria, key=_plato_sort_key),
+        })
+
+    es_admin = request.user.is_authenticated and request.user.is_staff
+    if not restaurante.modulo_cajeros:
+        turno_abierto = True
+    else:
+        turno_abierto = TurnoCaja.all_objects.filter(
+            restaurante=restaurante, estado=TurnoCaja.ESTADO_ABIERTO
+        ).exists()
+    # Canales ofrecidos en el POS: cajeros y administradores comparten el catálogo
+    # completo cuando el módulo de delivery está habilitado para el tenant.
+    canales_delivery_codes = {Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA, Orden.CANAL_DELIVERY}
+    if bool(getattr(restaurante, 'modulo_delivery', True)):
+        canales_ventas = list(Orden.CANAL_CHOICES)
+        precios_canales_json = serializar_precios_canales_pos(restaurante)
+    else:
+        canales_ventas = [c for c in Orden.CANAL_CHOICES if c[0] not in canales_delivery_codes]
+        # Sin módulo de delivery no se ejecuta ninguna consulta extra de price tiers.
+        precios_canales_json = {'plato': {}, 'menu': {}}
+
+    tipos_pago = Orden.PAGO_CHOICES
+    return {
+        "platos_por_letra": platos_por_letra,
+        "platos_por_categoria": platos_por_categoria,
+        "menus_por_letra": menus_por_letra,
+        "categorias": categorias,
+        "canales_ventas": canales_ventas,
+        "tipos_pago": tipos_pago,
+        "es_admin": es_admin,
+        "turno_abierto": turno_abierto,
+        "restaurante": restaurante,
+        "precios_canales_json": precios_canales_json,
+    }
+
+
+# Crear una Orden
 @restaurante_session_required
 @terminal_active_required
 def crear_orden(request):
@@ -841,6 +948,9 @@ def crear_orden(request):
             tipo_servicio = tipo_servicio_forzado
         if canal_venta in canales_delivery:
             mesa = None
+
+        # 2-ter. Detalles de entrega/repartidor opcionales (se recortan a 255 chars).
+        detalles_entrega = str(data.get("detalles_entrega") or "").strip()[:255]
 
         # 3. Validar descuento manual (Decimal estricto: no negativo, finito y numérico)
         # Se aceptan números JSON (int/float) y strings numéricos, convirtiendo siempre
@@ -1157,6 +1267,7 @@ def crear_orden(request):
                     turno=turno,
                     mesa=mesa,
                     tipo_servicio=tipo_servicio,
+                    detalles_entrega=detalles_entrega,
                     emitida_por_admin=emitida_por_admin,
                     admin_emisor=admin_emisor,
                     estado=Orden.ESTADO_EN_CURSO
@@ -1214,87 +1325,207 @@ def crear_orden(request):
 
     # Manejo de solicitudes GET
     restaurante = get_current_restaurante(request)
-    platos_qs = Plato.objects.filter(
-        restaurante=restaurante, activo=True
-    ).select_related('categoria')
-    platos_list = list(platos_qs)
-    menus = Menu.objects.filter(restaurante=restaurante).prefetch_related('platos').order_by('nombre')
+    contexto = _build_pos_context(request, restaurante)
+    contexto.update({
+        "modo_edicion": False,
+        "orden_editando": None,
+        "orden_editando_json": None,
+    })
+    return render(request, "Menu/pedidos_crear.html", contexto)
 
-    # Compatibilidad Phase 1: el template actual consume platos_por_letra.
-    platos_por_letra = {
-        letra: list(grupo)
-        for letra, grupo in groupby(
-            sorted(platos_list, key=lambda p: (p.nombre or '').lower()),
-            key=lambda x: (x.nombre or '?')[0].upper(),
-        )
+
+def _kds_redirect_url(request, restaurante):
+    """URL del KDS según se navegue por la ruta canónica de tenant o la legacy."""
+    prefijo = f"/r/{restaurante.slug}/"
+    if request.path.startswith(prefijo):
+        return reverse("Menu:tenant_kds", kwargs={"slug": restaurante.slug})
+    return reverse("Menu:inicio")
+
+
+def _orden_editando_json(orden):
+    """Serializa la orden para el modo edición del POS (solo datos del tenant)."""
+    items = []
+    for item in orden.items.all():
+        if item.plato_id:
+            items.append({
+                "tipo": "plato",
+                "id": item.plato_id,
+                "nombre": item.plato.nombre if item.plato else "",
+                "cantidad": item.cantidad,
+                "precio_unitario": str(item.precio_unitario),
+                "agotado": bool(item.plato.agotado) if item.plato else False,
+            })
+        elif item.menu_id:
+            items.append({
+                "tipo": "menu",
+                "id": item.menu_id,
+                "nombre": item.menu.nombre if item.menu else "",
+                "cantidad": item.cantidad,
+                "precio_unitario": str(item.precio_unitario),
+                "agotado": bool(item.menu.agotado) if item.menu else False,
+            })
+
+    return {
+        "id": orden.id,
+        "cliente": orden.cliente,
+        "canal_venta": orden.canal_venta,
+        "mesa_id": orden.mesa_id,
+        "area_id": orden.mesa.area_id if orden.mesa else None,
+        "tipo_servicio": orden.tipo_servicio,
+        "detalles_entrega": orden.detalles_entrega or "",
+        "descuento": str(orden.descuento),
+        "editada": orden.editada,
+        "veces_editada": orden.veces_editada,
+        "items": items,
     }
-    menus_por_letra = {letra: list(grupo) for letra, grupo in groupby(menus, key=lambda x: x.nombre[0].upper())}
-    categorias = list(
-        Categoria.objects.filter(restaurante=restaurante, activo=True)
-        .annotate(total_platos=Count('platos', filter=Q(platos__activo=True)))
-        .order_by('orden', 'nombre')
+
+
+@restaurante_session_required
+@terminal_active_required
+def editar_orden(request, id):
+    """
+    Edición de una orden ``En curso`` desde el KDS.
+
+    GET  -> POS (``pedidos_crear.html``) precargado en modo edición.
+    POST -> aplica la edición vía ``editar_orden_en_curso`` (atómico + multi-tenant).
+    """
+    restaurante = getattr(request, 'restaurante', None)
+    if not request.path.startswith("/r/"):
+        if hasattr(request, "session"):
+            cajero_id = request.session.get('cajero_id')
+            if cajero_id:
+                try:
+                    c = Cajero.all_objects.filter(id=int(cajero_id)).first()
+                    if c:
+                        restaurante = c.restaurante
+                        request.restaurante = restaurante
+                except Exception:
+                    pass
+    if not restaurante:
+        restaurante = get_current_restaurante(request)
+
+    is_json = getattr(request, "content_type", "") == "application/json"
+    is_ajax = (
+        (hasattr(request, "headers") and request.headers.get("x-requested-with") == "XMLHttpRequest")
+        or is_json
+        or (hasattr(request, "headers") and bool(request.headers.get("HX-Request")))
     )
 
-    # Agrupación por categoría respetando el orden configurado por el tenant.
-    platos_por_categoria_id = {}
-    platos_sin_categoria = []
-    for plato in platos_list:
-        if plato.categoria_id:
-            platos_por_categoria_id.setdefault(plato.categoria_id, []).append(plato)
+    if request.method == "POST":
+        data = {}
+        if is_json and request.body:
+            try:
+                data = json.loads(request.body.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return JsonResponse({"success": False, "message": "JSON malformado."}, status=400)
         else:
-            platos_sin_categoria.append(plato)
+            data = request.POST.dict()
+            if not data and request.body:
+                try:
+                    data = json.loads(request.body.decode("utf-8"))
+                    is_json = True
+                except Exception:
+                    pass
 
-    platos_por_categoria = []
-    for categoria in categorias:
-        platos_categoria = platos_por_categoria_id.get(categoria.id) or []
-        if not platos_categoria:
-            continue
-        platos_por_categoria.append({
-            "id": categoria.id,
-            "nombre": categoria.nombre,
-            "orden": categoria.orden,
-            "platos": sorted(platos_categoria, key=_plato_sort_key),
-        })
+        sesion = request.session if hasattr(request, "session") else {}
+        try:
+            resultado = editar_orden_en_curso(
+                id,
+                restaurante,
+                data,
+                es_admin=request.user.is_authenticated and request.user.is_staff,
+                modulo_cajeros=bool(getattr(restaurante, 'modulo_cajeros', True)),
+                modulo_salones_habilitado=bool(getattr(restaurante, 'modulo_salones_mesas', True)),
+                cajero_id=sesion.get('cajero_id'),
+                turno_id=sesion.get('turno_id'),
+                cajero_bloqueado=bool(sesion.get('cajero_bloqueado', False)),
+            )
+        except OrderEditError as e:
+            if is_json or is_ajax:
+                return JsonResponse(
+                    {"success": False, "message": e.message, "code": e.code, **(e.extra or {})},
+                    status=e.status_code,
+                )
+            messages.error(request, e.message)
+            return redirect(_kds_redirect_url(request, restaurante))
+        except Exception as e:
+            logger.exception("Error al editar la orden %s: %s", id, e)
+            if is_json or is_ajax:
+                return JsonResponse({"success": False, "message": str(e)}, status=400)
+            messages.error(request, f"Ocurrió un error al editar la orden: {e}")
+            return redirect(_kds_redirect_url(request, restaurante))
 
-    if platos_sin_categoria:
-        platos_por_categoria.append({
-            "id": "sin-categoria",
-            "nombre": "Otros",
-            "orden": 999999,
-            "platos": sorted(platos_sin_categoria, key=_plato_sort_key),
-        })
+        orden_editada = resultado["orden"]
+        sin_cambios = bool(resultado["sin_cambios"])
 
-    es_admin = request.user.is_authenticated and request.user.is_staff
-    if not restaurante.modulo_cajeros:
-        turno_abierto = True
+        if is_json or is_ajax:
+            descuento_total = (
+                orden_editada.descuento + orden_editada.descuento_promocion
+            ).quantize(Decimal("0.01"))
+            return JsonResponse({
+                "success": True,
+                "orden_id": orden_editada.id,
+                "sin_cambios": sin_cambios,
+                "editada": orden_editada.editada,
+                "veces_editada": orden_editada.veces_editada,
+                "cambios": resultado["cambios"],
+                "total": str(orden_editada.monto_total),
+                "monto_total": str(orden_editada.monto_total),
+                "canal_venta": orden_editada.canal_venta,
+                "tipo_pago": orden_editada.tipo_pago,
+                "descuento_manual": str(orden_editada.descuento),
+                "descuento_promocion": str(orden_editada.descuento_promocion),
+                "descuento_total": str(descuento_total),
+                "mensaje": (
+                    "No se realizaron cambios en la orden."
+                    if sin_cambios else
+                    "Orden actualizada y reenviada a cocina"
+                ),
+            }, status=200)
+
+        if sin_cambios:
+            messages.info(request, "No se realizaron cambios en la orden.")
+        else:
+            messages.success(request, f"Orden #{orden_editada.id} actualizada y reenviada a cocina.")
+        return redirect(_kds_redirect_url(request, restaurante))
+
+    # GET: formulario POS precargado en modo edición.
+    orden = (
+        Orden.all_objects.filter(id=id, restaurante=restaurante)
+        .select_related("mesa__area")
+        .prefetch_related("items__plato", "items__menu")
+        .first()
+    )
+    if orden is None:
+        raise Http404("Orden no encontrada.")
+
+    try:
+        validar_orden_editable(orden, restaurante)
+    except OrderEditError as e:
+        if is_json or is_ajax:
+            return JsonResponse(
+                {"success": False, "message": e.message, "code": e.code, **(e.extra or {})},
+                status=e.status_code,
+            )
+        messages.error(request, e.message)
+        return redirect(_kds_redirect_url(request, restaurante))
+
+    contexto = _build_pos_context(request, restaurante)
+    if request.path.startswith(f"/r/{restaurante.slug}/"):
+        url_guardar_edicion = reverse(
+            "Menu:tenant_editar_pedido",
+            kwargs={"slug": restaurante.slug, "id": orden.id},
+        )
     else:
-        turno_abierto = TurnoCaja.all_objects.filter(
-            restaurante=restaurante, estado=TurnoCaja.ESTADO_ABIERTO
-        ).exists()
-    # Canales ofrecidos en el POS: cajeros y administradores comparten el catálogo
-    # completo cuando el módulo de delivery está habilitado para el tenant.
-    canales_delivery_codes = {Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA, Orden.CANAL_DELIVERY}
-    if bool(getattr(restaurante, 'modulo_delivery', True)):
-        canales_ventas = list(Orden.CANAL_CHOICES)
-        precios_canales_json = serializar_precios_canales_pos(restaurante)
-    else:
-        canales_ventas = [c for c in Orden.CANAL_CHOICES if c[0] not in canales_delivery_codes]
-        # Sin módulo de delivery no se ejecuta ninguna consulta extra de price tiers.
-        precios_canales_json = {'plato': {}, 'menu': {}}
+        url_guardar_edicion = reverse("Menu:editar_pedido", kwargs={"id": orden.id})
 
-    tipos_pago = Orden.PAGO_CHOICES
-    return render(request, "Menu/pedidos_crear.html", {
-        "platos_por_letra": platos_por_letra,
-        "platos_por_categoria": platos_por_categoria,
-        "menus_por_letra": menus_por_letra,
-        "categorias": categorias,
-        "canales_ventas": canales_ventas,
-        "tipos_pago": tipos_pago,
-        "es_admin": es_admin,
-        "turno_abierto": turno_abierto,
-        "restaurante": restaurante,
-        "precios_canales_json": precios_canales_json,
+    contexto.update({
+        "modo_edicion": True,
+        "orden_editando": orden,
+        "orden_editando_json": _orden_editando_json(orden),
+        "url_guardar_edicion": url_guardar_edicion,
     })
+    return render(request, "Menu/pedidos_crear.html", contexto)
 
 
 # -------------------- GESTIÓN DE RECETAS / ESCANDALLO (DUEÑO) --------------------
@@ -2911,6 +3142,11 @@ def ticket_orden(request, id):
         'formato': formato,
         'autoprint': autoprint,
         'restaurante': restaurante,
+        'cambios_formateados': [
+            formatear_resumen_cambio(c)
+            for c in (orden.ultimo_cambio_resumen or [])
+            if formatear_resumen_cambio(c)
+        ],
     }
     return render(request, "Menu/ticket.html", context)
 
@@ -4543,6 +4779,20 @@ def api_ticket_datos_impresion(request, orden_id, slug=None):
             "descuento": float(orden.descuento or 0),
             "total": float(orden.monto_total or 0),
             "restaurante_nombre": restaurante.nombre,
+            "editada": bool(orden.editada),
+            "veces_editada": int(orden.veces_editada or 0),
+            "ultima_edicion": (
+                timezone.localtime(orden.ultima_edicion).strftime("%d/%m/%Y %H:%M")
+                if orden.ultima_edicion else None
+            ),
+            "cambios": [
+                formatear_resumen_cambio(c)
+                for c in (orden.ultimo_cambio_resumen or [])
+                if formatear_resumen_cambio(c)
+            ],
+            "cambios_detalle": orden.ultimo_cambio_resumen or [],
+            "detalles_entrega": orden.detalles_entrega or "",
+            "descuento_promocion": float(orden.descuento_promocion or 0),
         },
         "columnas": columnas,
         "ancho": ancho

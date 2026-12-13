@@ -47,6 +47,8 @@ tenant_patterns = [
     # Order Management & Flow
     path('pedidos/crear/', tenant_action(views.crear_orden), name='tenant_pedidos_crear'),
     path('pedidos/<int:id>/confirmar/', tenant_action(views.confirmar_orden), name='tenant_confirmar_pedido'),
+    path('pedidos/<int:id>/editar/', tenant_action(views.editar_orden), name='tenant_editar_pedido'),
+    path('orden/<int:id>/editar/', tenant_action(views.editar_orden), name='tenant_editar_orden'),
     path('orden/<int:id>/confirmar/', tenant_action(views.confirmar_orden), name='tenant_orden_confirmar_alias'),
     path('orden/confirmar/<int:id>/', tenant_action(views.confirmar_orden), name='tenant_confirmar_orden'),
     path('pedidos/<int:id>/eliminar/', tenant_action(views.eliminar_orden), name='tenant_eliminar_pedido'),
@@ -162,6 +164,8 @@ urlpatterns = [
     path('pedidos/crear/', views.crear_orden, name='pedidos_crear'),
     path('orden/crear/', views.crear_orden, name='crear_orden'),
     path('pedidos/<int:id>/confirmar/', views.confirmar_orden, name='confirmar_pedido'),
+    path('pedidos/<int:id>/editar/', views.editar_orden, name='editar_pedido'),
+    path('orden/<int:id>/editar/', views.editar_orden, name='editar_orden'),
     path('orden/confirmar/<int:id>/', views.confirmar_orden, name='confirmar_orden'),
     path('pedidos/<int:id>/eliminar/', views.eliminar_orden, name='eliminar_pedido'),
     path('orden/eliminar/<int:id>/', views.eliminar_orden, name='eliminar_orden'),

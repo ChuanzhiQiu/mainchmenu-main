@@ -829,6 +829,25 @@ class Orden(models.Model):
         blank=True,
         verbose_name="Metadata Uber Eats"
     )
+    editada = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Indica si la orden fue modificada tras enviarse a cocina."
+    )
+    veces_editada = models.PositiveIntegerField(
+        default=0,
+        help_text="Cantidad de ediciones aplicadas a la orden."
+    )
+    ultima_edicion = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fecha y hora de la última modificación en curso."
+    )
+    ultimo_cambio_resumen = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Detalle estructurado de los cambios de la última edición para la comanda."
+    )
 
     def __str__(self):
         return f"Orden {self.id} - {self.cliente} ({self.canal_venta} - {self.estado})"
@@ -837,6 +856,17 @@ class Orden(models.Model):
     def es_delivery(self) -> bool:
         """Determina si la comanda proviene de canales de delivery."""
         return self.canal_venta in [self.CANAL_UBER_EATS, self.CANAL_PEDIDOS_YA, self.CANAL_DELIVERY]
+
+    @property
+    def es_editable(self) -> bool:
+        """Editable solo mientras está En curso, sin stock descontado y sin origen externo."""
+        if self.estado != self.ESTADO_EN_CURSO:
+            return False
+        if self.stock_descontado:
+            return False
+        if self.canal_venta == self.CANAL_UBER_EATS or bool(self.order_id_externo):
+            return False
+        return True
 
     @staticmethod
     def _descuento_seguro(valor):

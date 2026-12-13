@@ -33,6 +33,15 @@ def format_ticket_text(orden, width=32) -> str:
     lines.append("Comanda de Cocina & Caja".center(width))
     lines.append("=" * width)
     lines.append(f"ORDEN #{getattr(orden, 'id', '')}".center(width))
+
+    if getattr(orden, 'editada', False):
+        veces = getattr(orden, 'veces_editada', 0) or 0
+        etiqueta = (
+            f"*** MODIFICADA (v{veces}) ***" if veces > 1
+            else "*** COMANDA MODIFICADA ***"
+        )
+        lines.append(etiqueta.center(width))
+
     lines.append("-" * width)
 
     fecha_val = getattr(orden, 'fecha', None)
@@ -45,7 +54,24 @@ def format_ticket_text(orden, width=32) -> str:
     lines.append(f"Canal  : {getattr(orden, 'canal_venta', 'Local')}")
     if getattr(orden, 'tipo_pago', None):
         lines.append(f"Pago   : {orden.tipo_pago}")
+    if getattr(orden, 'detalles_entrega', None):
+        lines.append(f"Entrega: {str(orden.detalles_entrega)[:max(1, width - 9)]}")
     lines.append("-" * width)
+
+    if getattr(orden, 'editada', False):
+        # Import diferido: order_edit_service importa Menu.utils (evita ciclo).
+        from Menu.services.order_edit_service import formatear_resumen_cambio
+        cambios = [
+            formatear_resumen_cambio(c)
+            for c in (getattr(orden, 'ultimo_cambio_resumen', None) or [])
+        ]
+        cambios = [c for c in cambios if c]
+        if cambios:
+            lines.append("CAMBIOS:".center(width))
+            for cambio in cambios:
+                lines.append(cambio[:width])
+            lines.append("-" * width)
+
     lines.append("DETALLE DE ITEMS".center(width))
     lines.append("-" * width)
 

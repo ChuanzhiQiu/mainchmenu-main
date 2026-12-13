@@ -334,6 +334,33 @@ test("generarEscPosTicket (configuracion.html): incluye ESC p antes del corte so
     assert.ok(indiceDe(inactivo, CUT) !== -1, "El corte debe mantenerse");
 });
 
+test("comanda modificada: imprime *** COMANDA MODIFICADA *** y el delta de CAMBIOS", () => {
+    const { servicio } = crearEntorno({});
+    const datos = Object.assign({}, ORDEN, {
+        editada: true,
+        veces_editada: 1,
+        cambios: ["+2 Empanada", "-1 Bebida"],
+    });
+
+    const bytes = bytesDe(servicio.buildEscPosFromData(datos));
+    const texto = Buffer.from(bytes).toString("latin1");
+
+    assert.ok(texto.indexOf("*** COMANDA MODIFICADA ***") !== -1, "Falta el aviso de comanda modificada");
+    assert.ok(texto.indexOf("CAMBIOS:") !== -1, "Falta el bloque CAMBIOS:");
+    assert.ok(texto.indexOf("+2 Empanada") !== -1, "Falta la linea de delta '+2 Empanada'");
+    assert.ok(texto.indexOf("-1 Bebida") !== -1, "Falta la linea de delta '-1 Bebida'");
+});
+
+test("openDrawer explicito false: sin pulso ESC p, conservando el corte", () => {
+    const { servicio } = crearEntorno({});
+
+    const bytes = bytesDe(servicio.buildEscPosFromData(ORDEN, { openDrawer: false }));
+
+    assert.strictEqual(indiceDe(bytes, PIN2), -1, "No debe emitirse el pulso ESC p del Pin 2");
+    assert.strictEqual(indiceDe(bytes, PIN5), -1, "No debe emitirse el pulso ESC p del Pin 5");
+    assert.ok(indiceDe(bytes, CUT) !== -1, "El corte de papel debe mantenerse");
+});
+
 /* ------------------------------------------------------------------- runner */
 
 (async () => {
