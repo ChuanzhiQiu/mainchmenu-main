@@ -796,10 +796,12 @@ def crear_orden(request):
                 tipo_pago = PAGO_DELIVERY_CODE
         else:
             tipo_servicio_forzado = None
+            # El POS ya no elige tipo de pago: para Local queda pendiente (None)
+            # y se define al confirmar la orden en KDS.
             if not tipo_pago:
-                tipo_pago = "Efectivo"
+                tipo_pago = None
 
-        if tipo_pago not in {choice[0] for choice in Orden.PAGO_CHOICES}:
+        if tipo_pago is not None and tipo_pago not in {choice[0] for choice in Orden.PAGO_CHOICES}:
             msg = f"Tipo de pago inválido: '{tipo_pago}'."
             if is_json or is_ajax:
                 return JsonResponse({"success": False, "message": msg}, status=400)

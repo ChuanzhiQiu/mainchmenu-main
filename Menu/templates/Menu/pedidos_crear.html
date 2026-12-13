@@ -16,11 +16,6 @@
             </div>
             <h1 class="text-lg font-extrabold text-slate-900 tracking-tight truncate">Punto de Venta (POS)</h1>
         </div>
-        <button type="button" id="btn-cobrar-orden" onclick="abrirModalCobro()"
-                class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs rounded-lg transition shadow-sm shrink-0">
-            <i data-lucide="banknote" class="w-3.5 h-3.5"></i>
-            <span>Cobrar Orden</span>
-        </button>
     </div>
 
     <!-- Layout 3/4 catálogo + 1/4 carrito -->
@@ -222,29 +217,17 @@
                                class="w-full px-2 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500">
                     </div>
 
-                    <!-- Canal de Venta y Tipo de Pago -->
-                    <div class="grid grid-cols-2 gap-1.5">
-                        <div>
-                            <label for="canal_venta" class="block text-[11px] font-bold text-slate-700 mb-0.5">
-                                Canal
-                            </label>
-                            <select id="canal_venta" name="canal_venta" class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
-                                {% for canal, desc in canales_ventas %}
-                                    <option value="{{ canal }}">{{ desc }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <div>
-                            <label for="tipo_pago" class="block text-[11px] font-bold text-slate-700 mb-0.5">
-                                Pago
-                            </label>
-                            <select id="tipo_pago" name="tipo_pago" class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
-                                {% for tipo, desc in tipos_pago %}
-                                    <option value="{{ tipo }}">{{ desc }}</option>
-                                {% endfor %}
-                            </select>
-                            <p id="hint-pago-plataforma" style="display:none; margin-top:4px; padding:3px 6px; border-radius:6px; background:#e0f2fe; border:1px solid #7dd3fc; color:#075985; font-size:10px; font-weight:700; line-height:1.25;">Pago gestionado por plataforma (no suma a efectivo en caja)</p>
-                        </div>
+                    <!-- Canal de Venta (el tipo de pago se elige al confirmar en KDS) -->
+                    <div>
+                        <label for="canal_venta" class="block text-[11px] font-bold text-slate-700 mb-0.5">
+                            Canal
+                        </label>
+                        <select id="canal_venta" name="canal_venta" class="w-full px-1.5 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+                            {% for canal, desc in canales_ventas %}
+                                <option value="{{ canal }}">{{ desc }}</option>
+                            {% endfor %}
+                        </select>
+                        <p id="hint-pago-plataforma" style="display:none; margin-top:4px; padding:3px 6px; border-radius:6px; background:#e0f2fe; border:1px solid #7dd3fc; color:#075985; font-size:10px; font-weight:700; line-height:1.25;">Pago gestionado por plataforma (no suma a efectivo en caja)</p>
                     </div>
 
                     {% if modulos.salones_mesas %}
@@ -401,78 +384,6 @@
 </div>
 {% endif %}
 
-<!-- ================================================================= -->
-<!-- MODAL DE COBRO DE ORDEN (conectado al endpoint registrar-pago)    -->
-<!-- ================================================================= -->
-<div id="modal-cobro" class="fixed inset-0 z-50 bg-slate-950/80 flex items-center justify-center p-4" style="display:none;">
-    <div class="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 space-y-4 border border-slate-200">
-        <div class="flex items-center gap-3 pb-3 border-b border-slate-100">
-            <div class="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center">
-                <i data-lucide="banknote" class="w-5 h-5"></i>
-            </div>
-            <div>
-                <h3 class="text-lg font-bold text-slate-900">Cobro de Orden</h3>
-                <p class="text-xs text-slate-500">Seleccione la orden pendiente y registre el pago.</p>
-            </div>
-        </div>
-
-        <div>
-            <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Orden en Curso</label>
-            <select id="cobro-orden-select" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none">
-                <option value="">Cargando órdenes...</option>
-            </select>
-        </div>
-
-        <div id="cobro-orden-detalle" class="hidden text-xs text-slate-600 bg-slate-50 rounded-xl p-3 border border-slate-200"></div>
-
-        <div class="grid grid-cols-2 gap-3">
-            <div>
-                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Monto a Pagar ($)</label>
-                <input type="number" id="cobro-monto" min="1" step="100" placeholder="0"
-                       class="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none">
-            </div>
-            <div>
-                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Método de Pago</label>
-                <select id="cobro-metodo" class="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none">
-                    <option value="Efectivo">Efectivo</option>
-                    <option value="Tarj. Débito">Tarj. Débito</option>
-                    <option value="Tarj. Crédito">Tarj. Crédito</option>
-                    <option value="Transferencia">Transferencia</option>
-                    <option value="Cta.Cte">Cuenta Corriente</option>
-                    <option value="Cheque">Cheque</option>
-                    <option value="Junaeb">Junaeb</option>
-                </select>
-            </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-            <div>
-                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Propina ($)</label>
-                <input type="number" id="cobro-propina" min="0" step="100" value="0"
-                       class="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none">
-            </div>
-            <div>
-                <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">Referencia</label>
-                <input type="text" id="cobro-referencia" placeholder="Opcional"
-                       class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none">
-            </div>
-        </div>
-
-        <div id="cobro-error" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"></div>
-
-        <div class="flex items-center justify-end gap-2 pt-2">
-            <button type="button" onclick="cerrarModalCobro()" class="px-4 py-2 text-sm font-semibold text-slate-600 hover:text-slate-800 transition">
-                Cancelar
-            </button>
-            <button type="button" id="btn-confirmar-cobro" onclick="registrarPago()"
-                    class="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm rounded-xl transition inline-flex items-center gap-2">
-                <i data-lucide="check-circle" class="w-4 h-4"></i>
-                <span>Registrar Pago</span>
-            </button>
-        </div>
-    </div>
-</div>
-
 <!-- Precios y promociones por canal (price tiers) resueltos en backend -->
 {{ precios_canales_json|json_script:"precios-canales-data" }}
 
@@ -519,7 +430,6 @@
 
         const clienteInput = document.getElementById("cliente");
         const canalVentaSelect = document.getElementById("canal_venta");
-        const tipoPagoSelect = document.getElementById("tipo_pago");
         const descuentoInput = document.getElementById("descuento");
         const listaPlatos = document.getElementById("lista-platos-seleccionados");
         const subtotalSpan = document.getElementById("subtotal-pedido");
@@ -832,7 +742,6 @@
         const rowPromoCanal = document.getElementById("row-promo-canal");
         const resumenPromoCanal = document.getElementById("resumen-promo-canal");
 
-        let pagoAutoBloqueado = false;
         let servicioAutoDelivery = false;
 
         function obtenerTierItem(tipo, id, canal) {
@@ -952,32 +861,20 @@
         }
 
         // 3) Bloqueo del cajón de efectivo para plataformas de delivery.
+        // El tipo de pago no se elige en el POS: se define al confirmar la orden en KDS.
         function sincronizarPagoYServicio(canal) {
-            if (!tipoPagoSelect) return;
             const esPlataforma = canal === "UberEats" || canal === "PedidosYa";
 
             if (esPlataforma) {
-                tipoPagoSelect.value = "Delivery";
-                tipoPagoSelect.disabled = true;
-                pagoAutoBloqueado = true;
                 if (hintPagoPlataforma) hintPagoPlataforma.style.display = "block";
                 if (selectMesa && selectMesa.value) {
                     selectMesa.value = "";
                     renderMesas();
                 }
+                servicioAutoDelivery = true;
             } else {
-                tipoPagoSelect.disabled = false;
                 if (hintPagoPlataforma) hintPagoPlataforma.style.display = "none";
-                if (canal === "Delivery") {
-                    if (pagoAutoBloqueado || !tipoPagoSelect.value) {
-                        tipoPagoSelect.value = "Delivery";
-                    }
-                    servicioAutoDelivery = true;
-                } else {
-                    if (pagoAutoBloqueado) tipoPagoSelect.value = "Efectivo";
-                    servicioAutoDelivery = false;
-                }
-                pagoAutoBloqueado = false;
+                servicioAutoDelivery = canal === "Delivery";
             }
         }
 
@@ -1197,9 +1094,7 @@
 
             const mesaId = (MODULO_SALONES_MESAS && selectMesa) ? (selectMesa.value || "") : "";
             const canalActual = canalVentaSelect ? (canalVentaSelect.value || "Local") : "Local";
-            // Con pago bloqueado (plataformas) siempre viaja 'Delivery' al backend.
-            let tipoPagoPayload = tipoPagoSelect.value || "Efectivo";
-            if (tipoPagoSelect.disabled) tipoPagoPayload = "Delivery";
+            // El tipo de pago se elige al confirmar la orden en KDS: no viaja en el payload.
 
             let tipoServicioPayload = mesaId ? "salon" : "mostrador";
             if (!mesaId && (servicioAutoDelivery || canalActual === "Delivery" ||
@@ -1210,7 +1105,6 @@
             const payload = {
                 cliente: cliente,
                 canal_venta: canalActual,
-                tipo_pago: tipoPagoPayload,
                 // Solo el descuento manual: el backend calcula las promociones.
                 descuento: Math.max(0, parseFloat(descuentoInput.value) || 0),
                 items: items,
@@ -1526,149 +1420,5 @@
         }
 
     });
-
-    // =====================================================================
-    // COBRO DE ORDEN (conectado a POST /api/ordenes/{id}/registrar-pago/)
-    // =====================================================================
-    let ordenesEnCurso = [];
-
-    function abrirModalCobro() {
-        document.getElementById('modal-cobro').style.display = 'flex';
-        document.getElementById('cobro-error').classList.add('hidden');
-        document.getElementById('cobro-orden-detalle').classList.add('hidden');
-        cargarOrdenesEnCurso();
-    }
-
-    function cerrarModalCobro() {
-        document.getElementById('modal-cobro').style.display = 'none';
-    }
-
-    async function cargarOrdenesEnCurso() {
-        const select = document.getElementById('cobro-orden-select');
-        select.innerHTML = '<option value="">Cargando órdenes...</option>';
-        try {
-            const resp = await fetch(API_BASE + 'ordenes/?estado=En%20curso&limit=100');
-            if (!resp.ok) {
-                select.innerHTML = '<option value="">No se pudieron cargar las órdenes.</option>';
-                return;
-            }
-            const data = await resp.json();
-            ordenesEnCurso = (Array.isArray(data) ? data : (data.results || [])).filter(o => o.estado === 'En curso');
-
-            if (ordenesEnCurso.length === 0) {
-                select.innerHTML = '<option value="">No hay órdenes en curso.</option>';
-                return;
-            }
-            select.innerHTML = '<option value="">Seleccione una orden...</option>';
-            ordenesEnCurso.forEach(o => {
-                const opt = document.createElement('option');
-                opt.value = o.id;
-                opt.textContent = `#${o.id} — ${o.cliente} — $${formatMiles(parseFloat(o.monto_total).toFixed(0))}`;
-                select.appendChild(opt);
-            });
-        } catch (e) {
-            console.error('Error cargando órdenes:', e);
-            select.innerHTML = '<option value="">Error al cargar órdenes.</option>';
-        }
-    }
-
-    function actualizarDetalleOrden() {
-        const select = document.getElementById('cobro-orden-select');
-        const detalle = document.getElementById('cobro-orden-detalle');
-        const montoInput = document.getElementById('cobro-monto');
-        const orden = ordenesEnCurso.find(o => String(o.id) === String(select.value));
-        if (!orden) {
-            detalle.classList.add('hidden');
-            montoInput.value = '';
-            return;
-        }
-        detalle.classList.remove('hidden');
-        const mesa = orden.mesa ? `Mesa #${orden.mesa}` : 'Mostrador';
-        detalle.innerHTML = `
-            <strong>Cliente:</strong> ${escapeHtml(orden.cliente || '—')}<br>
-            <strong>Total:</strong> $${formatMiles(parseFloat(orden.monto_total).toFixed(0))} &nbsp;|&nbsp;
-            <strong>Servicio:</strong> ${escapeHtml(orden.tipo_servicio || 'mostrador')} &nbsp;|&nbsp;
-            <strong>Mesa:</strong> ${mesa}
-        `;
-        montoInput.value = parseFloat(orden.monto_total).toFixed(0);
-    }
-
-    function escapeHtml(str) {
-        const div = document.createElement('div');
-        div.textContent = str == null ? '' : String(str);
-        return div.innerHTML;
-    }
-
-    function mostrarErrorCobro(msg) {
-        const el = document.getElementById('cobro-error');
-        el.textContent = msg;
-        el.classList.remove('hidden');
-    }
-
-    async function registrarPago() {
-        const select = document.getElementById('cobro-orden-select');
-        const ordenId = select.value;
-        const monto = document.getElementById('cobro-monto').value;
-        const metodo = document.getElementById('cobro-metodo').value;
-        const propina = document.getElementById('cobro-propina').value || '0';
-        const referencia = document.getElementById('cobro-referencia').value.trim();
-
-        if (!ordenId) {
-            mostrarErrorCobro('Seleccione una orden en curso para cobrar.');
-            return;
-        }
-        if (!monto || parseFloat(monto) <= 0) {
-            mostrarErrorCobro('Ingrese un monto válido mayor a 0.');
-            return;
-        }
-
-        const btn = document.getElementById('btn-confirmar-cobro');
-        btn.disabled = true;
-        btn.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Procesando...</span>';
-        if (window.lucide) lucide.createIcons({ root: btn });
-
-        try {
-            const resp = await fetch(`${API_BASE}ordenes/${ordenId}/registrar-pago/`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': (document.querySelector('[name=csrfmiddlewaretoken]') || {}).value || '',
-                    'X-Requested-With': 'XMLHttpRequest'
-                },
-                body: JSON.stringify({
-                    metodo_pago: metodo,
-                    monto: monto,
-                    propina: propina,
-                    referencia_transaccion: referencia
-                })
-            });
-            const data = await resp.json();
-            btn.disabled = false;
-            btn.innerHTML = '<i data-lucide="check-circle" class="w-4 h-4"></i><span>Registrar Pago</span>';
-            if (window.lucide) lucide.createIcons({ root: btn });
-
-            if (resp.ok && data.success) {
-                if (window.showToast) {
-                    window.showToast(
-                        `Pago registrado. ${data.orden_completada ? 'Orden completada.' : `Saldo pendiente: $${formatMiles(data.saldo_pendiente)}`}`,
-                        'success'
-                    );
-                }
-                cerrarModalCobro();
-                document.body.dispatchEvent(new Event('orderUpdated'));
-            } else {
-                // Capturar y desplegar el mensaje de error retornado por la API
-                mostrarErrorCobro(data.error || 'Error al registrar el pago.');
-            }
-        } catch (e) {
-            btn.disabled = false;
-            btn.innerHTML = '<i data-lucide="check-circle" class="w-4 h-4"></i><span>Registrar Pago</span>';
-            if (window.lucide) lucide.createIcons({ root: btn });
-            console.error('Error registrando pago:', e);
-            mostrarErrorCobro('Error de conexión al registrar el pago.');
-        }
-    }
-
-    document.getElementById('cobro-orden-select').addEventListener('change', actualizarDetalleOrden);
 </script>
 {% endblock %}

@@ -193,13 +193,16 @@ class PosUiIntegrationTests(TestCase):
         session["active_tenant_slug"] = self.tenant.slug
         session.save()
 
-    def test_pos_renderiza_selectores_de_area_mesa_y_modal_cobro(self):
+    def test_pos_renderiza_selectores_de_area_mesa_sin_cobro_ni_tipo_pago(self):
         resp = self.client.get(f"/r/{self.tenant.slug}/pos/")
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'id="select-area"')
         self.assertContains(resp, 'id="select-mesa"')
-        self.assertContains(resp, 'id="modal-cobro"')
-        self.assertContains(resp, "Cobrar Orden")
+        # El cobro y la eleccion del tipo de pago ocurren al confirmar la orden en KDS.
+        self.assertNotContains(resp, 'id="btn-cobrar-orden"')
+        self.assertNotContains(resp, "Cobrar Orden")
+        self.assertNotContains(resp, 'id="modal-cobro"')
+        self.assertNotContains(resp, 'id="tipo_pago"')
 
     def test_pos_renderiza_aviso_de_turno_y_soporte_teclado_fisico_pin(self):
         resp = self.client.get(f"/r/{self.tenant.slug}/pos/")

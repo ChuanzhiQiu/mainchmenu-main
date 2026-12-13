@@ -183,6 +183,34 @@ class BlindajeCajaTests(ManualDeliveryBaseTestCase):
         self.assertEqual(resp.status_code, 201, resp.content)
         self.assertEqual(self.orden_creada(resp).tipo_pago, Orden.CANAL_DELIVERY)
 
+    def test_local_sin_tipo_pago_queda_pendiente_hasta_confirmar_en_kds(self):
+        """El POS ya no envia `tipo_pago`: Local queda pendiente y se define en KDS."""
+        resp = self.post_orden(canal_venta=Orden.CANAL_LOCAL)
+        self.assertEqual(resp.status_code, 201, resp.content)
+
+        orden = self.orden_creada(resp)
+        self.assertEqual(orden.canal_venta, Orden.CANAL_LOCAL)
+        self.assertIsNone(orden.tipo_pago)
+
+        # El ticket debe mostrar el placeholder mientras el pago este pendiente.
+        ticket = self.client.get(
+            f"/r/{self.tenant.slug}/api/ordenes/{orden.id}/datos-impresion/"
+        )
+        self.assertEqual(ticket.status_code, 200, ticket.content)
+        self.assertEqual(ticket.json()["orden"]["tipo_pago"], "Por definir")
+
+        # La confirmacion en KDS define el tipo de pago y completa la orden.
+        confirm = self.client.post(
+            f"/r/{self.tenant.slug}/pedidos/{orden.id}/confirmar/",
+            data=json.dumps({"tipo_pago": "Tarj. Crédito", "descuento": 0}),
+            content_type="application/json",
+        )
+        self.assertEqual(confirm.status_code, 200, confirm.content)
+
+        orden.refresh_from_db()
+        self.assertEqual(orden.tipo_pago, "Tarj. Crédito")
+        self.assertEqual(orden.estado, Orden.ESTADO_COMPLETADA)
+
     def test_tipo_pago_invalido_devuelve_400(self):
         resp = self.post_orden(canal_venta=Orden.CANAL_DELIVERY, tipo_pago="Bitcoin")
         self.assertEqual(resp.status_code, 400, resp.content)
