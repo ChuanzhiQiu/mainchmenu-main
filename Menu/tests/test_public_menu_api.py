@@ -1212,7 +1212,7 @@ class PublicMenuAgotadoTests(PublicMenuAPIBase):
 
 
 class CartaRapidaAgotadoPlatoTests(PublicMenuAPIBase):
-    """`carta_rapida_plato` alterna "agotado hoy" sin pisar otros campos."""
+    """`carta_rapida_plato` alterna "agotado" sin pisar otros campos."""
 
     def setUp(self):
         self.admin = User.objects.create_superuser("adminagp", "agp@agp.cl", "x")
@@ -1293,7 +1293,7 @@ class CartaRapidaAgotadoPlatoTests(PublicMenuAPIBase):
 
 
 class CartaRapidaAgotadoMenuTests(PublicMenuAPIBase):
-    """`carta_rapida_menu` alterna "agotado hoy" preservando la M2M."""
+    """`carta_rapida_menu` alterna "agotado" preservando la M2M."""
 
     def setUp(self):
         self.admin = User.objects.create_superuser("adminagm", "agm@agm.cl", "x")

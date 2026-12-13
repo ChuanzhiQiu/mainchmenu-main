@@ -132,8 +132,8 @@
 
                 <button type="button" class="carta-toggle-agotado" aria-pressed="false"
                         data-agotado="{{ plato.agotado|yesno:'true,false' }}"
-                        title="Marcar como agotado hoy (1 toque)" style="border-radius:999px;">
-                    <span class="carta-toggle-agotado-texto">Agotado hoy</span>
+                        title="Marcar como agotado (1 toque)" style="border-radius:999px;">
+                    <span class="carta-toggle-agotado-texto">Agotado</span>
                 </button>
 
                 <div class="space-y-1.5">
@@ -215,8 +215,8 @@
 
                 <button type="button" class="carta-toggle-agotado" aria-pressed="false"
                         data-agotado="{{ menu.agotado|yesno:'true,false' }}"
-                        title="Marcar como agotado hoy (1 toque)" style="border-radius:999px;">
-                    <span class="carta-toggle-agotado-texto">Agotado hoy</span>
+                        title="Marcar como agotado (1 toque)" style="border-radius:999px;">
+                    <span class="carta-toggle-agotado-texto">Agotado</span>
                 </button>
 
                 <div class="space-y-1.5">
@@ -295,7 +295,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const tarjetaAgotada = (card) => card.getAttribute("data-agotado") === "true";
 
     /*
-     * Estilo del botón "Agotado hoy": estado neutro (disponible) vs ámbar/rojo
+     * Estilo del botón "Agotado": estado neutro (disponible) vs ámbar/rojo
      * de alta visibilidad cuando el plato está agotado, para que el cajero vea
      * de un vistazo qué quedó apagado y lo pueda reactivar al día siguiente.
      */
@@ -314,7 +314,7 @@ document.addEventListener("DOMContentLoaded", () => {
         boton.style.background = agotado ? "#f59e0b" : "#f8fafc";
         boton.style.color = agotado ? "#7c2d12" : "#475569";
         if (texto) {
-            texto.textContent = agotado ? "Agotado hoy — toca para reactivar" : "Marcar agotado hoy";
+            texto.textContent = agotado ? "Agotado — toca para reactivar" : "Marcar agotado";
         }
     };
 
@@ -595,7 +595,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
-    /* ---------------- Agotado hoy (1 toque) ---------------- */
+    /* ---------------- Agotado (1 toque) ---------------- */
 
     const guardarAgotado = async (card, agotado) => {
         const entidad = card.getAttribute("data-entity");
@@ -619,7 +619,7 @@ document.addEventListener("DOMContentLoaded", () => {
             refrescar();
             avisar(
                 data.agotado
-                    ? "Marcado como agotado hoy. Sigue en la carta."
+                    ? "Marcado como agotado. Sigue en la carta."
                     : "Disponible otra vez en la carta.",
                 "success"
             );
