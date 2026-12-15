@@ -46,3 +46,4 @@ print_agent.zip
 .env.*
 !.env.example
 !.env.staging.example
+.vercel
