@@ -176,8 +176,9 @@
                     </a>
                     {% endif %}
 
-                    <a href="{{ url_crud }}" 
-                       class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition inline-flex items-center gap-1.5"
+                    <a href="{{ url_crud }}"
+                       class="{% if '/crud/' in request.path %}bg-slate-800 text-white{% else %}text-slate-300 hover:text-white hover:bg-slate-800{% endif %} px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1.5"
+                       {% if '/crud/' in request.path %}aria-current="page"{% endif %}
                        title="Edición de Menú, Platos y Recetas">
                         <i data-lucide="edit-3" class="w-4 h-4 text-amber-400"></i>
                         <span>Edición</span>
@@ -188,6 +189,15 @@
                        title="Analítica de Ventas y Finanzas">
                         <i data-lucide="bar-chart-3" class="w-4 h-4 text-sky-400"></i>
                         <span class="hidden sm:inline">Data Análisis</span>
+                    </a>
+                    {% else %}
+                    <!-- Edición diaria de carta (Modo Caja): agotado, activar/desactivar, fotos y textos -->
+                    <a href="{{ url_crud }}?tab=carta_publica"
+                       class="{% if '/crud/' in request.path %}bg-slate-800 text-white{% else %}text-slate-300 hover:text-white hover:bg-slate-800{% endif %} px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition inline-flex items-center gap-1.5"
+                       {% if '/crud/' in request.path %}aria-current="page"{% endif %}
+                       title="Edición diaria de carta (agotado, activar/desactivar, fotos y textos)">
+                        <i data-lucide="edit-3" class="w-4 h-4 text-amber-400"></i>
+                        <span>Edición</span>
                     </a>
                     {% endif %}
 

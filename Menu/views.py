@@ -297,6 +297,67 @@ def admin_required(view_func):
     return _wrapped_view
 
 
+def _es_admin_staff(request):
+    """True solo si la petición trae un usuario staff autenticado (dueño/admin)."""
+    user = getattr(request, 'user', None)
+    return bool(user and user.is_authenticated and user.is_staff)
+
+
+def caja_o_admin_required(view_func):
+    """
+    Guard de operación diaria de carta: permite administradores (staff) o una
+    sesión operativa Nivel 1 (restaurante/caja) activa.
+    - Staff: acceso directo (no exige sesión de restaurante).
+    - Sesión Nivel 1: fija `request.restaurante` al tenant de la sesión y
+      rechaza peticiones que apunten a otro restaurante (cross-tenant).
+    - Sin staff ni sesión: 403 JSON en AJAX/API/no-GET; redirect al login de
+      restaurante en GET web.
+    """
+    @wraps(view_func)
+    def _wrapped_view(request, *args, **kwargs):
+        # Preflight/inspección: responder 204 vacío SIN invocar la vista.
+        # Devolver view_func(request) filtraría HTML autenticado (platos
+        # ocultos, etc.) a un cliente anónimo.
+        if request.method == "OPTIONS":
+            return HttpResponse(status=204)
+
+        if _es_admin_staff(request):
+            return view_func(request, *args, **kwargs)
+
+        is_ajax = (
+            (hasattr(request, "headers") and request.headers.get("x-requested-with") == "XMLHttpRequest")
+            or (hasattr(request, "headers") and request.headers.get("HX-Request") == "true")
+            or getattr(request, "content_type", "") == "application/json"
+            or (hasattr(request, "headers") and "application/json" in request.headers.get("Accept", ""))
+        )
+        is_api = bool(hasattr(request, 'path') and ('/api/' in request.path or 'sugerencias' in request.path))
+
+        restaurante_sesion = get_restaurante_sesion(request)
+        if restaurante_sesion is not None:
+            req_rest = getattr(request, "restaurante", None)
+            if req_rest is not None and getattr(req_rest, 'id', None) != restaurante_sesion.id:
+                if is_ajax or is_api or request.method != 'GET':
+                    return JsonResponse({
+                        'success': False,
+                        'error': 'Acceso denegado: restaurante fuera de sesión.',
+                        'message': 'Acceso denegado: restaurante fuera de sesión.',
+                    }, status=403)
+                return HttpResponseForbidden('Acceso denegado: restaurante fuera de sesión.')
+            request.restaurante = restaurante_sesion
+            return view_func(request, *args, **kwargs)
+
+        if is_ajax or is_api or request.method != 'GET':
+            return JsonResponse({
+                'success': False,
+                'error': 'Acceso restringido. Inicia sesión de caja o administrador.',
+                'message': 'Acceso restringido. Inicia sesión de caja o administrador.',
+            }, status=403)
+
+        messages.warning(request, 'Debe iniciar sesión de restaurante o administrador para continuar.')
+        return redirect(f"{reverse('Menu:login_restaurante')}?next={request.path}")
+    return _wrapped_view
+
+
 # --------------------------------- AUTENTICACIÓN NIVEL 1 (RESTAURANTE) ---------------------------------
 
 def login_restaurante(request):
@@ -1892,48 +1953,66 @@ def delivery_webhook_api(request, plataforma):
     }, status=status_code)
 
 
-@admin_required
+@caja_o_admin_required
 def crud(request):
     restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
-    platos = list(
-        Plato.objects.filter(restaurante=restaurante)
-        .select_related('categoria')
-        .order_by('-activo', 'categoria__orden', 'categoria__nombre', 'nombre')
-    )
-    platos.sort(key=lambda p: (
-        not p.activo,
-        p.categoria.orden if p.categoria_id else 999999,
-        _plato_sort_key(p),
-    ))
-    menus = Menu.objects.filter(restaurante=restaurante).order_by('id')
-    categorias = Categoria.objects.filter(restaurante=restaurante).order_by('orden', 'nombre')
-
-    inventario_habilitado = bool(getattr(restaurante, 'modulo_inventario', True))
-    insumos = (
-        Insumo.objects.filter(restaurante=restaurante, activo=True).order_by('nombre')
-        if inventario_habilitado else Insumo.objects.none()
-    )
+    es_admin = _es_admin_staff(request)
 
     salones_habilitado = bool(getattr(restaurante, 'modulo_salones_mesas', True))
-    if salones_habilitado:
-        areas = Area.objects.filter(restaurante=restaurante).order_by('orden', 'nombre')
-        mesas = Mesa.objects.filter(restaurante=restaurante).select_related('area').order_by(
-            'area__orden', 'area__nombre', 'numero'
+
+    if es_admin:
+        platos = list(
+            Plato.objects.filter(restaurante=restaurante)
+            .select_related('categoria')
+            .order_by('-activo', 'categoria__orden', 'categoria__nombre', 'nombre')
         )
+        platos.sort(key=lambda p: (
+            not p.activo,
+            p.categoria.orden if p.categoria_id else 999999,
+            _plato_sort_key(p),
+        ))
+        menus = Menu.objects.filter(restaurante=restaurante).order_by('id')
+        categorias = Categoria.objects.filter(restaurante=restaurante).order_by('orden', 'nombre')
+
+        inventario_habilitado = bool(getattr(restaurante, 'modulo_inventario', True))
+        insumos = (
+            Insumo.objects.filter(restaurante=restaurante, activo=True).order_by('nombre')
+            if inventario_habilitado else Insumo.objects.none()
+        )
+
+        if salones_habilitado:
+            areas = Area.objects.filter(restaurante=restaurante).order_by('orden', 'nombre')
+            mesas = Mesa.objects.filter(restaurante=restaurante).select_related('area').order_by(
+                'area__orden', 'area__nombre', 'numero'
+            )
+        else:
+            areas = Area.objects.none()
+            mesas = Mesa.objects.none()
     else:
+        # La caja solo opera la pestaña de carta pública: se omiten las
+        # consultas administrativas pesadas (inventario, salones, etc.).
+        platos = []
+        menus = []
+        categorias = []
+        insumos = Insumo.objects.none()
         areas = Area.objects.none()
         mesas = Mesa.objects.none()
 
-    tab = request.GET.get('tab', 'carta')
-    if tab not in ('carta', 'carta_publica', 'mesas'):
-        tab = 'carta'
-    if not salones_habilitado and tab == 'mesas':
-        tab = 'carta'
+    if es_admin:
+        tab = request.GET.get('tab', 'carta')
+        if tab not in ('carta', 'carta_publica', 'mesas'):
+            tab = 'carta'
+        if not salones_habilitado and tab == 'mesas':
+            tab = 'carta'
+    else:
+        tab = 'carta_publica'
 
     # Pestaña "Carta y Fotos": solo platos/combos vivos (los archivados del POS
     # no se publican, así que el dueño no debe ver ruido ni fotos huérfanas).
     platos_carta_publica = []
     menus_carta_publica = []
+    platos_archivados_carta = []
+    menus_archivados_carta = []
     if tab == 'carta_publica':
         platos_carta_publica = list(
             Plato.objects.filter(restaurante=restaurante, activo=True)
@@ -1948,6 +2027,17 @@ def crud(request):
             Menu.objects.filter(restaurante=restaurante, activo=True)
             .order_by('grupo', 'orden', 'nombre')
         )
+        platos_archivados_carta = list(
+            Plato.objects.filter(restaurante=restaurante, activo=False).select_related('categoria')
+        )
+        platos_archivados_carta.sort(key=lambda p: (
+            p.categoria.orden if p.categoria_id else 999999,
+            _plato_sort_key(p),
+        ))
+        menus_archivados_carta = list(
+            Menu.objects.filter(restaurante=restaurante, activo=False)
+            .order_by('grupo', 'orden', 'nombre')
+        )
 
     public_menu_url = (os.environ.get('PUBLIC_MENU_URL', '') or '').strip() or 'https://menu.mainch.cl'
 
@@ -1960,6 +2050,9 @@ def crud(request):
         "mesas": mesas,
         "platos_carta_publica": platos_carta_publica,
         "menus_carta_publica": menus_carta_publica,
+        "platos_archivados_carta": platos_archivados_carta,
+        "menus_archivados_carta": menus_archivados_carta,
+        "es_admin": es_admin,
         "public_menu_url": public_menu_url,
         "tab": tab,
         "restaurante": restaurante,
@@ -2191,7 +2284,7 @@ def reordenar_categorias(request):
     })
 
 
-@admin_required
+@caja_o_admin_required
 def toggle_plato_activo(request):
     """Activa o archiva un plato; archivado conserva el historial de ventas."""
     if request.method != 'POST':
@@ -2238,6 +2331,42 @@ def toggle_plato_activo(request):
         'id': plato.id,
         'activo': plato.activo,
         'message': 'Plato activado en carta.' if plato.activo else 'Plato archivado (historial preservado).',
+    })
+
+
+@caja_o_admin_required
+def toggle_menu_activo(request):
+    """Activa o archiva un combo (`Menu`); archivado conserva el historial de ventas."""
+    if request.method != 'POST':
+        return JsonResponse(
+            {'success': False, 'message': 'Método no permitido.'}, status=405
+        )
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+
+    try:
+        data = json.loads(request.body or '{}')
+    except (TypeError, ValueError):
+        return JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
+    if not isinstance(data, dict):
+        return JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
+
+    menu_id, error = _parsear_id_positivo(data.get('id'))
+    if error is not None:
+        return JsonResponse(
+            {'success': False, 'message': 'ID de menú inválido.'}, status=400
+        )
+
+    menu = get_object_or_404(Menu, id=menu_id, restaurante=restaurante)
+    menu.activo = not menu.activo
+    menu.save(update_fields=['activo'])
+    notify_chatbot_menu_changed(restaurante)
+
+    return JsonResponse({
+        'success': True,
+        'id': menu.id,
+        'activo': menu.activo,
+        'message': 'Combo activado en carta.' if menu.activo else 'Combo archivado (historial preservado).',
     })
 
 
@@ -2408,7 +2537,7 @@ def api_public_menu(request):
     return response
 
 
-@admin_required
+@caja_o_admin_required
 def toggle_plato_visible_carta(request):
     """Muestra u oculta un plato en la carta pública sin archivar su historial."""
     if request.method != 'POST':
@@ -2468,6 +2597,12 @@ def _subir_imagen_entidad(request, modelo, campo_id, entity_kind):
 
     entidad = None
     raw_id = request.POST.get(campo_id)
+    if not _es_admin_staff(request) and not str(raw_id or '').strip():
+        return JsonResponse({
+            'success': False,
+            'error': 'Debe indicar un ítem existente para subir la imagen.',
+            'message': 'Debe indicar un ítem existente para subir la imagen.',
+        }, status=400)
     if raw_id not in (None, ''):
         entidad_id, error = _parsear_id_positivo(raw_id)
         if error is not None:
@@ -2507,13 +2642,13 @@ def _subir_imagen_entidad(request, modelo, campo_id, entity_kind):
     })
 
 
-@admin_required
+@caja_o_admin_required
 def subir_imagen_plato(request):
     """Sube la foto de un plato a Supabase Storage y persiste su URL."""
     return _subir_imagen_entidad(request, Plato, 'plato_id', 'plato')
 
 
-@admin_required
+@caja_o_admin_required
 def subir_imagen_menu(request):
     """Sube la foto de un combo (`Menu`) a Supabase Storage y persiste su URL."""
     return _subir_imagen_entidad(request, Menu, 'menu_id', 'menu')
@@ -2552,7 +2687,7 @@ def _parsear_monto_carta(raw):
     return monto.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP), None
 
 
-def _parsear_payload_carta_rapida(request):
+def _parsear_payload_carta_rapida(request, permitir_precio=True):
     """
     Decodifica y valida el payload JSON común de la edición rápida de carta.
 
@@ -2570,6 +2705,13 @@ def _parsear_payload_carta_rapida(request):
         return None, JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
     if not isinstance(data, dict):
         return None, JsonResponse({'success': False, 'message': 'JSON inválido.'}, status=400)
+
+    if not permitir_precio and ('valor' in data or 'precio_menus' in data):
+        return None, JsonResponse({
+            'success': False,
+            'error': 'Solo un administrador puede modificar precios.',
+            'message': 'Solo un administrador puede modificar precios.',
+        }, status=403)
 
     cambios = {}
 
@@ -2651,7 +2793,7 @@ def _parsear_payload_carta_rapida(request):
     return cambios, None
 
 
-@admin_required
+@caja_o_admin_required
 def carta_rapida_plato(request):
     """
     Edición rápida (JSON) de un plato desde la pestaña "Carta y Fotos".
@@ -2664,7 +2806,7 @@ def carta_rapida_plato(request):
     El interruptor "Agotado hoy" puede viajar solo en el payload (un toque del
     cajero en el peak): los demás campos se preservan intactos.
     """
-    cambios, error = _parsear_payload_carta_rapida(request)
+    cambios, error = _parsear_payload_carta_rapida(request, permitir_precio=_es_admin_staff(request))
     if error is not None:
         return error
 
@@ -2719,7 +2861,7 @@ def carta_rapida_plato(request):
     })
 
 
-@admin_required
+@caja_o_admin_required
 def carta_rapida_menu(request):
     """
     Edición rápida (JSON) de un combo desde la pestaña "Carta y Fotos".
@@ -2727,7 +2869,7 @@ def carta_rapida_menu(request):
     Nunca toca la relación M2M `menu.platos`: solo precio, descripción,
     visibilidad, "agotado hoy" y foto.
     """
-    cambios, error = _parsear_payload_carta_rapida(request)
+    cambios, error = _parsear_payload_carta_rapida(request, permitir_precio=_es_admin_staff(request))
     if error is not None:
         return error
 

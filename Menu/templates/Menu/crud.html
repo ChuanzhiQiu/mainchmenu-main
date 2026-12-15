@@ -4,7 +4,8 @@
 {% block content %}
 <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
 
-    <!-- Navegación por pestañas de Edición -->
+    {% if es_admin %}
+    <!-- Navegación por pestañas de Edición (solo Admin) -->
     <div class="flex items-center gap-1 p-1 bg-white rounded-2xl shadow-sm border border-slate-200 w-full sm:w-auto overflow-x-auto">
         <a href="{{ request.path }}?tab=carta" class="{% if tab != 'mesas' and tab != 'carta_publica' %}bg-amber-500 text-slate-950{% else %}text-slate-600 hover:bg-slate-100{% endif %} px-4 py-2 rounded-xl text-sm font-bold transition inline-flex items-center gap-2 whitespace-nowrap">
             <i data-lucide="chef-hat" class="w-4 h-4"></i>
@@ -21,7 +22,38 @@
         </a>
         {% endif %}
     </div>
+    {% else %}
+    <!-- ==================== MODO CAJA: edición diaria de carta ==================== -->
+    <div data-modo-caja="true" class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div class="min-w-0">
+                <div class="flex items-center gap-2 text-amber-600 font-bold text-xs uppercase tracking-wider mb-1">
+                    <i data-lucide="edit-3" class="w-4 h-4"></i>
+                    <span>Modo Caja</span>
+                </div>
+                <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Edición diaria de carta (Modo Caja)</h1>
+                <p class="text-sm text-slate-500 mt-1 max-w-2xl">
+                    Agotado, activar/desactivar, fotos y textos están habilitados.
+                    Precios, crear/eliminar, recetas y mesas requieren Admin.
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <a href="{{ url_pos }}"
+                   class="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm rounded-xl shadow-sm hover:shadow transition whitespace-nowrap">
+                    <i data-lucide="shopping-bag" class="w-4 h-4 text-emerald-400"></i>
+                    <span>Volver al POS</span>
+                </a>
+                <a href="{% url 'Menu:login_admin' %}?next={{ request.path }}"
+                   class="inline-flex items-center gap-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm rounded-xl shadow-sm transition whitespace-nowrap">
+                    <i data-lucide="lock" class="w-4 h-4"></i>
+                    <span>Entrar como Admin</span>
+                </a>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 
+    {% if es_admin %}
     {% if modulos.salones_mesas and tab == 'mesas' %}
 
     <!-- Encabezado Salones y Mesas -->
@@ -406,8 +438,12 @@
         </div>
     </div>
     {% endif %}
+    {% else %}
+    {% include "Menu/_crud_carta_publica.html" %}
+    {% endif %}
 </div>
 
+{% if es_admin %}
 {% if modulos.inventario %}
 <!-- ==================== MODAL GESTOR DE ESCANDALLO / RECETA ==================== -->
 <div id="modal-receta" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 hidden">
@@ -2300,6 +2336,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 fila.style.display = (!valor || fila.dataset.salonId === valor) ? '' : 'none';
             });
         });
+    }
+});
+</script>
+{% endif %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    if (window.lucide) {
+        lucide.createIcons();
     }
 });
 </script>

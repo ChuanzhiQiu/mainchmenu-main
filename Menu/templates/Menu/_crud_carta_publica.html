@@ -1,6 +1,6 @@
 {% load formato %}
 {# Pestaña "Carta y Fotos": edición rápida (fotos, precio, descripción y visibilidad) sin recargar. #}
-<div id="carta-fotos-root" class="space-y-6">
+<div id="carta-fotos-root" class="space-y-6" data-es-admin="{{ es_admin|yesno:'true,false' }}">
 
     <!-- Encabezado + progreso de fotos -->
     <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
@@ -70,6 +70,11 @@
                 <span>Agotados</span>
                 <span class="carta-filtro-count px-1.5 py-0.5 rounded-full bg-white/70 text-[10px] font-black">0</span>
             </button>
+            <button type="button" data-filtro="archivados" aria-pressed="false"
+                    class="carta-filtro-btn px-3 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-2">
+                <span>Archivados</span>
+                <span class="carta-filtro-count px-1.5 py-0.5 rounded-full bg-white/70 text-[10px] font-black">0</span>
+            </button>
         </div>
         <p class="text-xs text-slate-400" id="carta-fotos-sin-resultados" style="display:none;">
             No hay platos que coincidan con la búsqueda o el filtro.
@@ -81,8 +86,10 @@
 
         {% for plato in platos_carta_publica %}
         <div data-carta-card data-entity="plato" data-id="{{ plato.id }}"
+             data-carta-nombre="{{ plato.nombre }}"
              data-visible="{{ plato.visible_en_carta|yesno:'true,false' }}"
              data-agotado="{{ plato.agotado|yesno:'true,false' }}"
+             data-activo="true"
              data-has-photo="{% if plato.imagen_url %}true{% else %}false{% endif %}"
              data-search="{{ plato.nombre|lower }} {% if plato.nombre_publico %}{{ plato.nombre_publico|lower }}{% endif %} {% if plato.categoria %}{{ plato.categoria.nombre|lower }}{% endif %} {{ plato.numero_carta|lower }}"
              class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex gap-4 transition-opacity">
@@ -105,7 +112,7 @@
                     <span style="color:#cbd5e1;font-size:10px;">|</span>
                     <button type="button" class="carta-btn-quitar" style="font-size:10px;font-weight:700;color:#e11d48;background:transparent;border:none;cursor:pointer;padding:0;">Quitar</button>
                 </div>
-                <p class="carta-foto-status" aria-live="polite" style="margin-top:4px;font-size:10px;font-weight:600;line-height:1.25;color:#64748b;text-align:center;"></p>
+                <p class="carta-foto-status" role="status" aria-live="polite" style="margin-top:4px;font-size:10px;font-weight:600;line-height:1.25;color:#64748b;text-align:center;"></p>
             </div>
 
             <!-- Datos -->
@@ -136,14 +143,27 @@
                     <span class="carta-toggle-agotado-texto">Agotado</span>
                 </button>
 
+                <button type="button" class="carta-toggle-activo" data-activo="true" aria-pressed="true"
+                        title="Desactivar del POS y la carta" style="border-radius:999px;">
+                    <span class="carta-toggle-activo-texto">Activo en POS</span>
+                </button>
+
                 <div class="space-y-1.5">
                     <div class="flex items-center gap-1.5">
                         <span style="font-size:11px;font-weight:700;color:#64748b;">$</span>
+                        {% if es_admin %}
                         <input type="number" class="carta-input-precio" min="0" step="100" inputmode="numeric"
                                value="{{ plato.valor|floatformat:0 }}"
                                aria-label="Precio de {{ plato.nombre }}"
                                style="width:104px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;color:#0f172a;">
                         <span style="font-size:10px;font-weight:600;color:#94a3b8;">CLP</span>
+                        {% else %}
+                        <input type="text" readonly disabled data-solo-admin="true" value="${{ plato.valor|floatformat:0 }}"
+                               aria-label="Precio (solo administrador)"
+                               class="bg-slate-100 text-slate-500 cursor-not-allowed"
+                               style="width:104px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;">
+                        <span style="font-size:10px;font-weight:600;color:#94a3b8;">CLP · <i data-lucide="lock" class="w-3 h-3 inline"></i>Solo Admin</span>
+                        {% endif %}
                     </div>
                     <div>
                         <input type="text" class="carta-input-nombre-publico" maxlength="120"
@@ -162,7 +182,7 @@
                         <button type="button" class="carta-btn-guardar px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition">
                             Guardar
                         </button>
-                        <span class="carta-guardar-status" aria-live="polite" style="font-size:10px;font-weight:700;color:#059669;"></span>
+                        <span class="carta-guardar-status" role="status" aria-live="polite" style="font-size:10px;font-weight:700;color:#059669;"></span>
                     </div>
                 </div>
             </div>
@@ -171,8 +191,10 @@
 
         {% for menu in menus_carta_publica %}
         <div data-carta-card data-entity="menu" data-id="{{ menu.id }}"
+             data-carta-nombre="{{ menu.nombre }}"
              data-visible="{{ menu.visible_en_carta|yesno:'true,false' }}"
              data-agotado="{{ menu.agotado|yesno:'true,false' }}"
+             data-activo="true"
              data-has-photo="{% if menu.imagen_url %}true{% else %}false{% endif %}"
              data-search="{{ menu.nombre|lower }} {{ menu.grupo|lower }} combo"
              class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex gap-4 transition-opacity">
@@ -194,7 +216,7 @@
                     <span style="color:#cbd5e1;font-size:10px;">|</span>
                     <button type="button" class="carta-btn-quitar" style="font-size:10px;font-weight:700;color:#e11d48;background:transparent;border:none;cursor:pointer;padding:0;">Quitar</button>
                 </div>
-                <p class="carta-foto-status" aria-live="polite" style="margin-top:4px;font-size:10px;font-weight:600;line-height:1.25;color:#64748b;text-align:center;"></p>
+                <p class="carta-foto-status" role="status" aria-live="polite" style="margin-top:4px;font-size:10px;font-weight:600;line-height:1.25;color:#64748b;text-align:center;"></p>
             </div>
 
             <div class="min-w-0 flex-1 space-y-2">
@@ -219,14 +241,27 @@
                     <span class="carta-toggle-agotado-texto">Agotado</span>
                 </button>
 
+                <button type="button" class="carta-toggle-activo" data-activo="true" aria-pressed="true"
+                        title="Desactivar del POS y la carta" style="border-radius:999px;">
+                    <span class="carta-toggle-activo-texto">Activo en POS</span>
+                </button>
+
                 <div class="space-y-1.5">
                     <div class="flex items-center gap-1.5">
                         <span style="font-size:11px;font-weight:700;color:#64748b;">$</span>
+                        {% if es_admin %}
                         <input type="number" class="carta-input-precio" min="0" step="100" inputmode="numeric"
                                value="{{ menu.precio_menus|floatformat:0 }}"
                                aria-label="Precio de {{ menu.nombre }}"
                                style="width:104px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;color:#0f172a;">
                         <span style="font-size:10px;font-weight:600;color:#94a3b8;">CLP</span>
+                        {% else %}
+                        <input type="text" readonly disabled data-solo-admin="true" value="${{ menu.precio_menus|floatformat:0 }}"
+                               aria-label="Precio (solo administrador)"
+                               class="bg-slate-100 text-slate-500 cursor-not-allowed"
+                               style="width:104px;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;font-size:12px;font-weight:700;">
+                        <span style="font-size:10px;font-weight:600;color:#94a3b8;">CLP · <i data-lucide="lock" class="w-3 h-3 inline"></i>Solo Admin</span>
+                        {% endif %}
                     </div>
                     <textarea class="carta-input-descripcion" rows="2" placeholder="Descripción pública del combo..."
                               aria-label="Descripción de {{ menu.nombre }}"
@@ -235,13 +270,82 @@
                         <button type="button" class="carta-btn-guardar px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition">
                             Guardar
                         </button>
-                        <span class="carta-guardar-status" aria-live="polite" style="font-size:10px;font-weight:700;color:#059669;"></span>
+                        <span class="carta-guardar-status" role="status" aria-live="polite" style="font-size:10px;font-weight:700;color:#059669;"></span>
                     </div>
                 </div>
             </div>
         </div>
         {% endfor %}
 
+    </div>
+
+    <!-- Archivados (oculto salvo filtro 'Archivados') -->
+    <div id="carta-archivados-section" class="space-y-3" style="display:none;">
+        <div class="flex items-center gap-2 text-slate-600 font-bold text-xs uppercase tracking-wider">
+            <i data-lucide="archive" class="w-4 h-4"></i>
+            <span>Desactivados (fuera del POS y la carta)</span>
+        </div>
+        <div id="carta-archivados-lista" class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+            {% for plato in platos_archivados_carta %}
+            <div data-carta-archived-card data-entity="plato" data-id="{{ plato.id }}" data-activo="false"
+                 data-carta-nombre="{{ plato.nombre }}"
+                 data-search="{{ plato.nombre|lower }} {% if plato.nombre_publico %}{{ plato.nombre_publico|lower }}{% endif %} {% if plato.categoria %}{{ plato.categoria.nombre|lower }}{% endif %} {{ plato.numero_carta|lower }}"
+                 class="bg-slate-50 rounded-2xl border border-slate-200 p-4 flex items-center gap-3">
+                {% if plato.imagen_url %}
+                <img src="{{ plato.imagen_url }}" alt="Foto de {{ plato.nombre }}" loading="lazy" decoding="async"
+                     style="width:56px;height:56px;object-fit:cover;border-radius:10px;flex-shrink:0;border:1px solid #e2e8f0;">
+                {% else %}
+                <div style="width:56px;height:56px;border-radius:10px;flex-shrink:0;border:2px dashed #cbd5e1;background:#f1f5f9;display:flex;align-items:center;justify-content:center;color:#94a3b8;">
+                    <i data-lucide="camera-off" class="w-5 h-5"></i>
+                </div>
+                {% endif %}
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        {% if plato.numero_carta %}
+                        <span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-mono font-bold text-[10px] leading-none">#{{ plato.numero_carta }}</span>
+                        {% endif %}
+                        <span class="font-bold text-slate-700 text-sm truncate">{{ plato.nombre }}</span>
+                    </div>
+                    <div class="flex items-center gap-2 mt-1 flex-wrap">
+                        <span class="inline-block px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold">
+                            {% if plato.categoria %}{{ plato.categoria.nombre }}{% else %}Sin categoría{% endif %}
+                        </span>
+                        <span class="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">Desactivado</span>
+                        <span class="text-xs font-bold text-slate-500">${{ plato.valor|floatformat:0 }}</span>
+                    </div>
+                </div>
+                <button type="button" class="carta-btn-reactivar px-3 py-2 rounded-xl text-xs font-bold bg-emerald-500 hover:bg-emerald-600 text-white transition whitespace-nowrap">
+                    Reactivar
+                </button>
+            </div>
+            {% endfor %}
+            {% for menu in menus_archivados_carta %}
+            <div data-carta-archived-card data-entity="menu" data-id="{{ menu.id }}" data-activo="false"
+                 data-carta-nombre="{{ menu.nombre }}"
+                 data-search="{{ menu.nombre|lower }} {{ menu.grupo|lower }} combo"
+                 class="bg-slate-50 rounded-2xl border border-slate-200 p-4 flex items-center gap-3">
+                {% if menu.imagen_url %}
+                <img src="{{ menu.imagen_url }}" alt="Foto de {{ menu.nombre }}" loading="lazy" decoding="async"
+                     style="width:56px;height:56px;object-fit:cover;border-radius:10px;flex-shrink:0;border:1px solid #e2e8f0;">
+                {% else %}
+                <div style="width:56px;height:56px;border-radius:10px;flex-shrink:0;border:2px dashed #cbd5e1;background:#f1f5f9;display:flex;align-items:center;justify-content:center;color:#94a3b8;">
+                    <i data-lucide="camera-off" class="w-5 h-5"></i>
+                </div>
+                {% endif %}
+                <div class="min-w-0 flex-1">
+                    <span class="font-bold text-slate-700 text-sm truncate block">{{ menu.nombre }}</span>
+                    <div class="flex items-center gap-2 mt-1 flex-wrap">
+                        <span class="inline-block px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 text-[10px] font-bold">Combo · {{ menu.grupo }}</span>
+                        <span class="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold">Desactivado</span>
+                        <span class="text-xs font-bold text-slate-500">${{ menu.precio_menus|floatformat:0 }}</span>
+                    </div>
+                </div>
+                <button type="button" class="carta-btn-reactivar px-3 py-2 rounded-xl text-xs font-bold bg-emerald-500 hover:bg-emerald-600 text-white transition whitespace-nowrap">
+                    Reactivar
+                </button>
+            </div>
+            {% endfor %}
+        </div>
     </div>
 </div>
 
@@ -254,6 +358,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const URL_MENU_CARTA = "{% url 'Menu:tenant_carta_rapida_menu' restaurante.slug %}";
     const URL_SUBIR_PLATO = "{% url 'Menu:tenant_subir_imagen_plato' restaurante.slug %}";
     const URL_SUBIR_MENU = "{% url 'Menu:tenant_subir_imagen_menu' restaurante.slug %}";
+    const URL_TOGGLE_ACTIVO_PLATO = "{% url 'Menu:tenant_toggle_plato_activo' restaurante.slug %}";
+    const URL_TOGGLE_ACTIVO_MENU = "{% url 'Menu:tenant_toggle_menu_activo' restaurante.slug %}";
+    const ES_ADMIN = root.getAttribute("data-es-admin") === "true";
 
     const getCookie = (name) => {
         let cookieValue = null;
@@ -275,11 +382,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const barra = document.getElementById("carta-fotos-bar");
     const contador = document.getElementById("carta-fotos-contador");
     const sinResultados = document.getElementById("carta-fotos-sin-resultados");
+    const archivadosSection = document.getElementById("carta-archivados-section");
     const botonesFiltro = Array.prototype.slice.call(
         root.querySelectorAll(".carta-filtro-btn")
     );
     const tarjetas = Array.prototype.slice.call(
         root.querySelectorAll("[data-carta-card]")
+    );
+    const archivadosCompactos = Array.prototype.slice.call(
+        root.querySelectorAll("[data-carta-archived-card]")
     );
 
     let filtroActivo = "visible";
@@ -293,6 +404,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const tarjetaVisible = (card) => card.getAttribute("data-visible") === "true";
     const tarjetaConFoto = (card) => card.getAttribute("data-has-photo") === "true";
     const tarjetaAgotada = (card) => card.getAttribute("data-agotado") === "true";
+    const tarjetaActiva = (card) => card.getAttribute("data-activo") === "true";
 
     /*
      * Estilo del botón "Agotado": estado neutro (disponible) vs ámbar/rojo
@@ -318,14 +430,66 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    /*
+     * Estilo del botón "Activo": un plato/combo desactivado sale del POS y de
+     * la carta (no es lo mismo que "agotado"). Desde el filtro Archivados se
+     * puede reactivar en un toque.
+     */
+    const pintarBotonActivo = (card) => {
+        const boton = card.querySelector(".carta-toggle-activo");
+        if (!boton) return;
+        const activo = tarjetaActiva(card);
+        const texto = boton.querySelector(".carta-toggle-activo-texto");
+        boton.setAttribute("data-activo", activo ? "true" : "false");
+        boton.setAttribute("aria-pressed", activo ? "true" : "false");
+        boton.title = activo ? "Desactivar del POS y la carta" : "Reactivar en el POS y la carta";
+        boton.style.padding = "6px 12px";
+        boton.style.fontSize = "11px";
+        boton.style.fontWeight = "800";
+        boton.style.cursor = "pointer";
+        boton.style.border = activo ? "1px solid #059669" : "1px solid #b91c1c";
+        boton.style.background = activo ? "#ecfdf5" : "#e11d48";
+        boton.style.color = activo ? "#065f46" : "#ffffff";
+        if (texto) {
+            texto.textContent = activo ? "Activo en POS" : "Reactivar";
+        }
+    };
+
+    /* Deshabilita la edición de una tarjeta desactivada (solo inputs/botones de edición). */
+    const aplicarEdicionTarjeta = (card) => {
+        const activo = tarjetaActiva(card);
+        const controles = card.querySelectorAll("input, textarea, button, select");
+        for (let i = 0; i < controles.length; i++) {
+            const el = controles[i];
+            if (el.classList && (el.classList.contains("carta-toggle-activo") || el.classList.contains("carta-btn-reactivar"))) continue;
+            /* El precio de solo lectura de Caja (Modo Caja) nunca se re-habilita. */
+            if (el.readOnly === true || el.getAttribute("data-solo-admin") === "true") continue;
+            el.disabled = !activo;
+        }
+    };
+
+    const aplicarEstiloArchivado = (card) => {
+        const activo = tarjetaActiva(card);
+        card.style.opacity = activo ? (tarjetaVisible(card) ? "1" : "0.55") : "0.7";
+        card.style.background = activo ? "" : "#f8fafc";
+        card.style.borderColor = activo ? "" : "#e2e8f0";
+    };
+
     const recalcular = () => {
         let visibles = 0;
         let conFoto = 0;
         let faltan = 0;
         let ocultos = 0;
         let agotados = 0;
+        let todos = 0;
+        let archivados = 0;
 
         tarjetas.forEach((card) => {
+            if (!tarjetaActiva(card)) {
+                archivados += 1;
+                return;
+            }
+            todos += 1;
             if (tarjetaVisible(card)) {
                 visibles += 1;
                 if (tarjetaConFoto(card)) conFoto += 1;
@@ -335,6 +499,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             if (tarjetaAgotada(card)) agotados += 1;
         });
+        archivados += archivadosCompactos.length;
 
         if (contador) contador.textContent = conFoto + " / " + visibles;
         if (barra) {
@@ -346,9 +511,10 @@ document.addEventListener("DOMContentLoaded", () => {
         const conteos = {
             visible: visibles,
             faltan: faltan,
-            todos: tarjetas.length,
+            todos: todos,
             ocultos: ocultos,
             agotados: agotados,
+            archivados: archivados,
         };
         botonesFiltro.forEach((btn) => {
             const badge = btn.querySelector(".carta-filtro-count");
@@ -358,16 +524,30 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const aplicarFiltros = () => {
         const termino = (buscarInput && buscarInput.value ? buscarInput.value : "").trim().toLowerCase();
+        const esFiltroArchivados = filtroActivo === "archivados";
         let mostradas = 0;
 
         tarjetas.forEach((card) => {
-            const visible = tarjetaVisible(card);
+            /*
+             * En Archivados se muestran DOS orígenes: las tarjetas compactas
+             * renderizadas por el servidor y las tarjetas activas desactivadas
+             * en esta sesión (sin F5). Los activos nunca salen en Archivados.
+             */
+            const mostrarEnArchivados = esFiltroArchivados && !tarjetaActiva(card);
+            if ((esFiltroArchivados && !mostrarEnArchivados) || (!esFiltroArchivados && !tarjetaActiva(card))) {
+                card.style.display = "none";
+                return;
+            }
             let pasaFiltro;
-            if (filtroActivo === "visible") pasaFiltro = visible;
-            else if (filtroActivo === "faltan") pasaFiltro = visible && !tarjetaConFoto(card);
-            else if (filtroActivo === "ocultos") pasaFiltro = !visible;
-            else if (filtroActivo === "agotados") pasaFiltro = tarjetaAgotada(card);
-            else pasaFiltro = true;
+            if (esFiltroArchivados) pasaFiltro = true;
+            else {
+                const visible = tarjetaVisible(card);
+                if (filtroActivo === "visible") pasaFiltro = visible;
+                else if (filtroActivo === "faltan") pasaFiltro = visible && !tarjetaConFoto(card);
+                else if (filtroActivo === "ocultos") pasaFiltro = !visible;
+                else if (filtroActivo === "agotados") pasaFiltro = tarjetaAgotada(card);
+                else pasaFiltro = true;
+            }
 
             const texto = card.getAttribute("data-search") || "";
             const pasaBusqueda = !termino || texto.indexOf(termino) !== -1;
@@ -377,12 +557,33 @@ document.addEventListener("DOMContentLoaded", () => {
             if (mostrar) mostradas += 1;
         });
 
-        if (sinResultados) sinResultados.style.display = mostradas === 0 ? "block" : "none";
+        let compactosVisibles = 0;
+        archivadosCompactos.forEach((item) => {
+            if (!esFiltroArchivados) {
+                item.style.display = "none";
+                return;
+            }
+            const texto = item.getAttribute("data-search") || "";
+            const pasaBusqueda = !termino || texto.indexOf(termino) !== -1;
+            item.style.display = pasaBusqueda ? "" : "none";
+            if (pasaBusqueda) compactosVisibles += 1;
+        });
+
+        /* La sección Archivados se muestra si el filtro es archivados y hay
+           al menos un ítem visible (compacto del servidor o desactivado en vivo). */
+        const totalArchivados = compactosVisibles + mostradas;
+        if (archivadosSection) {
+            archivadosSection.style.display = esFiltroArchivados && totalArchivados > 0 ? "block" : "none";
+        }
+
+        const totalMostradas = esFiltroArchivados ? totalArchivados : mostradas;
+        if (sinResultados) sinResultados.style.display = totalMostradas === 0 ? "block" : "none";
     };
 
     const marcarFiltroActivo = () => {
         botonesFiltro.forEach((btn) => {
             const activo = btn.getAttribute("data-filtro") === filtroActivo;
+            btn.setAttribute("aria-pressed", activo ? "true" : "false");
             btn.style.background = activo ? "#f59e0b" : "#f1f5f9";
             btn.style.color = activo ? "#0f172a" : "#475569";
             btn.style.border = activo ? "1px solid #d97706" : "1px solid #e2e8f0";
@@ -631,6 +832,58 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    /* ---------------- Activar / Desactivar ---------------- */
+
+    const toggleActivo = async (card, isCompactArchived) => {
+        const entidad = card.getAttribute("data-entity");
+        const entidadId = card.getAttribute("data-id");
+        const estaActivo = card.getAttribute("data-activo") === "true";
+        const nombreAtributo = card.getAttribute("data-carta-nombre");
+        const nombreEl = card.querySelector(".font-bold");
+        const nombre = nombreAtributo && nombreAtributo.trim()
+            ? nombreAtributo.trim()
+            : (nombreEl && nombreEl.textContent ? nombreEl.textContent.trim() : "este ítem");
+
+        if (estaActivo) {
+            const ok = window.confirm(
+                "¿Desactivar «" + nombre + "» del POS y la carta? Podrás reactivarlo desde el filtro Archivados."
+            );
+            if (!ok) return;
+        }
+
+        try {
+            const url = entidad === "menu" ? URL_TOGGLE_ACTIVO_MENU : URL_TOGGLE_ACTIVO_PLATO;
+            const resp = await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-CSRFToken": csrftoken },
+                body: JSON.stringify({ id: Number(entidadId) }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok || !data.success) {
+                throw new Error(data.message || "No se pudo actualizar el estado.");
+            }
+            const nuevoActivo = !!data.activo;
+
+            if (isCompactArchived) {
+                avisar(data.message || (nuevoActivo ? "Reactivado en el POS y la carta." : "Desactivado."), "success");
+                window.location.reload();
+                return;
+            }
+
+            card.setAttribute("data-activo", nuevoActivo ? "true" : "false");
+            pintarBotonActivo(card);
+            aplicarEdicionTarjeta(card);
+            aplicarEstiloArchivado(card);
+            refrescar();
+            avisar(
+                data.message || (nuevoActivo ? "Reactivado en el POS y la carta." : "Desactivado del POS y la carta."),
+                "success"
+            );
+        } catch (err) {
+            avisar((err && err.message) || "No se pudo actualizar el estado.", "error");
+        }
+    };
+
     /* ---------------- Precio + descripción ---------------- */
 
     const guardarDatos = async (card) => {
@@ -644,20 +897,25 @@ document.addEventListener("DOMContentLoaded", () => {
             if (status) status.textContent = texto || "";
         };
 
-        const precio = precioInput ? Number(precioInput.value) : NaN;
-        if (precioInput && (isNaN(precio) || precio < 0)) {
-            setStatus("Precio inválido");
-            if (status) status.style.color = "#e11d48";
-            return;
+        /* En Modo Caja el precio no se lee, no se valida y no viaja en el payload. */
+        let precio = NaN;
+        if (ES_ADMIN) {
+            precio = precioInput ? Number(precioInput.value) : NaN;
+            if (precioInput && (isNaN(precio) || precio < 0)) {
+                setStatus("Precio inválido");
+                if (status) status.style.color = "#e11d48";
+                return;
+            }
         }
 
         const payload = {
             id: Number(entidadId),
             descripcion: descInput ? descInput.value : "",
         };
-        if (entidad === "menu") payload.precio_menus = precio;
-        else {
-            payload.valor = precio;
+        if (entidad === "menu") {
+            if (ES_ADMIN) payload.precio_menus = precio;
+        } else {
+            if (ES_ADMIN) payload.valor = precio;
             payload.nombre_publico = nombrePublicoInput ? nombrePublicoInput.value : "";
         }
 
@@ -676,12 +934,15 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!resp.ok || !data.success) {
                 throw new Error(data.message || "No se pudo guardar.");
             }
-            if (precioInput) {
+            if (ES_ADMIN && precioInput) {
                 const nuevo = entidad === "menu" ? data.precio_menus : data.valor;
-                precioInput.value = String(nuevo);
+                if (nuevo !== undefined && nuevo !== null) precioInput.value = String(nuevo);
             }
             if (nombrePublicoInput && typeof data.nombre_publico === "string") {
                 nombrePublicoInput.value = data.nombre_publico;
+            }
+            if (descInput && typeof data.descripcion === "string") {
+                descInput.value = data.descripcion;
             }
             setStatus("✓ Guardado");
             if (status) status.style.color = "#059669";
@@ -696,8 +957,10 @@ document.addEventListener("DOMContentLoaded", () => {
     /* ---------------- Cableado por tarjeta (todo defensivo) ---------------- */
 
     tarjetas.forEach((card) => {
-        card.style.opacity = tarjetaVisible(card) ? "1" : "0.55";
+        aplicarEstiloArchivado(card);
         pintarBotonAgotado(card);
+        pintarBotonActivo(card);
+        aplicarEdicionTarjeta(card);
 
         const dropzone = card.querySelector(".carta-dropzone");
         const fileInput = card.querySelector(".carta-file-input");
@@ -705,6 +968,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const btnQuitar = card.querySelector(".carta-btn-quitar");
         const toggle = card.querySelector(".carta-toggle-visible");
         const toggleAgotado = card.querySelector(".carta-toggle-agotado");
+        const toggleActivoBtn = card.querySelector(".carta-toggle-activo");
         const btnGuardar = card.querySelector(".carta-btn-guardar");
 
         if (fileInput) {
@@ -751,8 +1015,21 @@ document.addEventListener("DOMContentLoaded", () => {
                 guardarAgotado(card, !tarjetaAgotada(card));
             });
         }
+        if (toggleActivoBtn) {
+            toggleActivoBtn.addEventListener("click", () => {
+                toggleActivo(card, false);
+            });
+        }
         if (btnGuardar) {
             btnGuardar.addEventListener("click", () => guardarDatos(card));
+        }
+    });
+
+    /* Tarjetas compactas de archivados: 1 toque para reactivar. */
+    archivadosCompactos.forEach((item) => {
+        const btn = item.querySelector(".carta-btn-reactivar");
+        if (btn) {
+            btn.addEventListener("click", () => toggleActivo(item, true));
         }
     });
 

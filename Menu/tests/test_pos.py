@@ -590,11 +590,18 @@ class AdminRoleAndRecipeAnalyticsTests(TestCase):
         self.plato = Plato.objects.create(nombre="Ensalada Chilena", valor=4500.0)
 
     def test_cajero_blocked_from_admin_views(self):
-        """El perfil de caja no puede entrar a /crud/, /inventario/ ni /data_analisis/."""
-        # Usuario no autenticado / modo caja
+        """
+        El perfil de caja no puede entrar a /inventario/ ni /data_analisis/.
+
+        /crud/ ya no es exclusivo de admin: en Modo Caja es el tablero de la
+        edición diaria de carta, por lo que sin sesión de restaurante redirige
+        al login de restaurante (/login_restaurante/). Inventario y Data Análisis
+        siguen protegidos por `admin_required` y redirigen a /login_admin/.
+        """
+        # Usuario no autenticado: /crud/ exige sesión de restaurante (Nivel 1)
         resp_crud = self.client.get("/crud/")
         self.assertEqual(resp_crud.status_code, 302)
-        self.assertIn("/login_admin/", resp_crud.url)
+        self.assertIn("/login_restaurante/", resp_crud.url)
 
         resp_inv = self.client.get("/inventario/")
         self.assertEqual(resp_inv.status_code, 302)
