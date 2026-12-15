@@ -888,3 +888,115 @@ class KdsYComandaTests(_BaseEdicionOrden):
         self.assertIn("CAMBIOS", html)
         self.assertIn("+1 Empanada", html)
         self.assertIn("-1 Coca-Cola", html)
+
+
+class BloqueoPostgresqlSelectForUpdateTests(_BaseEdicionOrden):
+    """
+    Regresión PostgreSQL: ``FOR UPDATE cannot be applied to the nullable side of
+    an outer join``.
+
+    ``Orden.mesa`` es una FK nullable (``null=True``). Si se combina
+    ``select_for_update()`` con ``select_related("mesa")``, Django emite un
+    ``LEFT OUTER JOIN`` que SQLite ignora pero PostgreSQL rechaza al instante.
+    Estas pruebas verifican que la edición de órdenes (con y sin mesa) nunca
+    ejecute un ``SELECT ... FOR UPDATE`` sobre un ``OUTER JOIN``.
+    """
+
+    def _capturar_queries_edicion(self, orden, payload):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as ctx:
+            with patch(_RUTA_IMPRIMIR_COMANDA):
+                resp = self.post_edicion(orden, payload)
+        return resp, [q["sql"] for q in ctx.captured_queries]
+
+    def _assert_sin_outer_join_en_lock(self, sqls):
+        """
+        Ningún query de la orden puede arrastrar un OUTER JOIN.
+
+        En PostgreSQL el ``FOR UPDATE`` va en el SQL; en SQLite Django lo omite
+        (lo que oculta el bug), por eso se filtran ambos casos: cualquier
+        ``SELECT`` sobre ``Menu_orden`` dentro de la edición tampoco debe unir
+        ``Menu_mesa`` con un OUTER JOIN.
+        """
+        lock_queries = [
+            sql for sql in sqls
+            if "FOR UPDATE" in sql.upper()
+            or (
+                sql.upper().lstrip().startswith("SELECT")
+                and 'FROM "MENU_ORDEN"' in sql.upper()
+            )
+        ]
+        self.assertTrue(
+            lock_queries, "Se esperaba al menos un SELECT sobre Menu_orden"
+        )
+        for sql in lock_queries:
+            upper = sql.upper()
+            self.assertNotIn(
+                "OUTER JOIN",
+                upper,
+                f"SELECT de orden con OUTER JOIN detectado: {sql}",
+            )
+            self.assertNotIn(
+                "MENU_MESA",
+                upper,
+                f"El SELECT de la orden no debe unir la tabla de mesas: {sql}",
+            )
+
+    def test_edicion_sin_mesa_no_genera_outer_join_en_select_for_update(self):
+        orden = self.crear_orden([("plato", self.plato_a, 1)])
+        self.assertIsNone(orden.mesa_id)
+
+        resp, sqls = self._capturar_queries_edicion(
+            orden,
+            {"items": self.payload_items(("plato", self.plato_a, 2))},
+        )
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self._assert_sin_outer_join_en_lock(sqls)
+
+    def test_edicion_con_mesa_no_genera_outer_join_en_select_for_update(self):
+        from Menu.models import Mesa
+
+        mesa = Mesa.all_objects.create(
+            restaurante=self.tenant_a,
+            area=self.area_a,
+            numero="9",
+            estado=Mesa.ESTADO_OCUPADA,
+        )
+        orden = self.crear_orden(
+            [("plato", self.plato_a, 1)], mesa=mesa, tipo_servicio="salon"
+        )
+
+        resp, sqls = self._capturar_queries_edicion(
+            orden,
+            {"items": self.payload_items(("plato", self.plato_a, 2))},
+        )
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self._assert_sin_outer_join_en_lock(sqls)
+
+        # La mesa debe seguir resolviéndose para diff/liberación sin JOIN en lock.
+        orden.refresh_from_db()
+        self.assertEqual(orden.mesa_id, mesa.id)
+        self.assertEqual(orden.tipo_servicio, "salon")
+
+    def test_select_for_update_de_orden_sin_select_related_no_tiene_outer_join(self):
+        """Blindaje a nivel de queryset: el patrón correcto no emite OUTER JOIN."""
+        from django.db import connection
+
+        orden = self.crear_orden([("plato", self.plato_a, 1)])
+        queryset = (
+            Orden.all_objects.select_for_update()
+            .filter(id=orden.id, restaurante=self.tenant_a)
+        )
+        sql, params = queryset.query.sql_with_params()
+        self.assertNotIn("OUTER JOIN", sql.upper())
+
+        compiler = queryset.query.get_compiler(using=connection.alias)
+        compiled_sql, _ = compiler.as_sql()
+        self.assertNotIn("OUTER JOIN", compiled_sql.upper())
+        # En SQLite el FOR UPDATE se omite, así que solo se asegura que el SQL
+        # compile con ``select_for_update`` activo (``select_for_update`` no None).
+        self.assertIsNotNone(queryset.query.select_for_update)

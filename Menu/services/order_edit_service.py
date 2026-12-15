@@ -383,9 +383,14 @@ def editar_orden_en_curso(
         )
 
     with transaction.atomic():
+        # IMPORTANTE (PostgreSQL): no combinar `select_for_update()` con
+        # `select_related("mesa")`. Como `Orden.mesa` es una FK nullable
+        # (`null=True`), Django genera un LEFT OUTER JOIN y PostgreSQL rechaza
+        # el lock con: "FOR UPDATE cannot be applied to the nullable side of
+        # an outer join". SQLite lo ignora silenciosamente, por lo que el bug
+        # solo aparecía en producción.
         orden = (
             Orden.all_objects.select_for_update()
-            .select_related("mesa")
             .filter(id=orden_id, restaurante=restaurante)
             .first()
         )
@@ -395,6 +400,15 @@ def editar_orden_en_curso(
             )
 
         validar_orden_editable(orden, restaurante)
+
+        # Cargar la mesa actual de forma explícita y tenant-scoped (fuera del
+        # SELECT ... FOR UPDATE) para diff de metadatos y liberación.
+        if orden.mesa_id:
+            orden.mesa = Mesa.all_objects.filter(
+                id=orden.mesa_id, restaurante=restaurante
+            ).first()
+        else:
+            orden.mesa = None
 
         # 1. El canal de venta queda bloqueado: cambiarlo alteraría precios y caja.
         for clave in ("canal_venta", "canal"):
