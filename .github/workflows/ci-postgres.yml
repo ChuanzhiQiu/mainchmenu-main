@@ -1,0 +1,67 @@
+name: CI (PostgreSQL 16)
+
+on:
+  pull_request:
+    branches: [staging, main]
+  push:
+    branches: [staging, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_DB: mainch_ci
+          POSTGRES_USER: mainch
+          POSTGRES_PASSWORD: mainch_ci_pass
+        options: >-
+          --health-cmd "pg_isready -U mainch -d mainch_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://mainch:mainch_ci_pass@localhost:5432/mainch_ci
+      APP_ENV: test
+      REQUIRE_POSTGRES: "True"
+      DB_SSL_REQUIRE: "False"
+      DEBUG: "False"
+      SKIP_DOTENV: "1"
+      SECRET_KEY: ci-ephemeral-secret-key-not-for-production
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Django system check
+        run: python manage.py check
+
+      - name: Verify migrations are up to date
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Apply migrations
+        run: python manage.py migrate --noinput
+
+      - name: Run test suite
+        run: python manage.py test Menu.tests --noinput

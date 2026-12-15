@@ -14,6 +14,7 @@ de administrador (evita fusionar sesión de restaurante con cuenta admin).
 import re
 import logging
 from urllib.parse import urlparse
+from django.conf import settings
 from django.http import Http404, HttpResponseForbidden
 from Menu.models import Restaurante
 from Menu.tenant_context import set_current_tenant, reset_current_tenant
@@ -158,4 +159,22 @@ class TenantMiddleware:
         if restaurante:
             response["X-Tenant-Slug"] = restaurante.slug
 
+        return response
+
+
+class NonProductionHeadersMiddleware:
+    """Adds X-Robots-Tag: noindex, nofollow to every response outside production.
+
+    Debe registrarse justo después de SecurityMiddleware para que Django
+    convierta Http404 / HttpResponseForbidden (lanzados por TenantMiddleware o
+    por las vistas) en respuestas HTTP antes de añadir el header.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if getattr(settings, "APP_ENV", "local") != "production":
+            response["X-Robots-Tag"] = "noindex, nofollow"
         return response

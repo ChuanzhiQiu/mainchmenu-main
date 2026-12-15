@@ -14,8 +14,24 @@ import os
 import re
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
+
+from MainchApp.env_config import (
+    load_dotenv_file,
+    resolve_app_env,
+    should_require_db_ssl,
+    should_require_postgres,
+)
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Carga local de `.env` (no-op en Vercel o con SKIP_DOTENV=1) antes de leer
+# cualquier variable de configuración.
+load_dotenv_file(BASE_DIR / '.env', os.environ)
+
+# Entorno lógico de la app: production | staging | local | test
+APP_ENV = resolve_app_env(os.environ)
 
 
 # Quick-start development settings - unsuitable for production
@@ -82,6 +98,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'Menu.middleware.NonProductionHeadersMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.middleware.gzip.GZipMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -107,6 +124,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'Menu.context_processors.tenant_navigation',
+                'Menu.context_processors.app_environment',
             ],
         },
     },
@@ -140,6 +158,12 @@ if DATABASE_URL:
     is_sqlite = DATABASE_URL.startswith('sqlite')
     is_vercel = bool(os.environ.get('VERCEL'))
 
+    if should_require_postgres(os.environ) and is_sqlite:
+        raise ImproperlyConfigured(
+            "REQUIRE_POSTGRES is enabled, but DATABASE_URL points to SQLite. "
+            "Configure a PostgreSQL DATABASE_URL."
+        )
+
     # Vercel functions are frozen between invocations: long-lived connections
     # leak server-side resources, so keep them short-lived there. On a VPS a
     # persistent pool is a large win. Both remain overridable via env.
@@ -151,7 +175,7 @@ if DATABASE_URL:
             default=DATABASE_URL,
             conn_max_age=conn_max_age,
             conn_health_checks=True,
-            ssl_require=not is_sqlite,
+            ssl_require=should_require_db_ssl(DATABASE_URL, os.environ),
         )
     }
     if is_sqlite:
@@ -165,6 +189,11 @@ if DATABASE_URL:
         # named server-side cursors alive across statements.
         DATABASES['default']['DISABLE_SERVER_SIDE_CURSORS'] = True
 else:
+    if should_require_postgres(os.environ):
+        raise ImproperlyConfigured(
+            "REQUIRE_POSTGRES is enabled, but DATABASE_URL is not configured. "
+            "Start PostgreSQL (e.g. 'docker compose up -d') and set DATABASE_URL."
+        )
     # Transparent offline fallback to local SQLite
     DATABASES = {
         'default': {

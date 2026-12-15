@@ -17,6 +17,12 @@
 
     <style>
         /* Legacy compatibility styles */
+        @media print {
+            [data-env-banner] {
+                display: none !important;
+            }
+        }
+
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             background-color: #f8fafc;
@@ -96,6 +102,14 @@
     </style>
 </head>
 <body class="bg-slate-50 min-h-screen flex flex-col text-slate-800 antialiased">
+
+    {% if is_non_production %}
+    <!-- Banner de entorno: SOLO visible fuera de producción (jamás al imprimir) -->
+    <div role="status" data-env-banner="{{ app_env }}"
+         class="print:hidden w-full px-3 py-1.5 text-center text-[11px] sm:text-xs font-bold tracking-wide uppercase shadow-sm {% if app_env == 'staging' %}bg-amber-500 text-slate-950{% else %}bg-sky-600 text-white{% endif %}">
+        ENTORNO {{ app_env_label }} · BD: {{ db_engine_label }} — Pruebas aisladas (no afecta producción)
+    </div>
+    {% endif %}
 
     <!-- Global Toast Container (Fixed Top Right) -->
     <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none">

@@ -1,0 +1,75 @@
+name: Migrate Staging DB
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+# NUNCA cancelar una migracion en curso.
+concurrency:
+  group: migrate-staging
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    environment: staging
+
+    env:
+      DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+      APP_ENV: staging
+      REQUIRE_POSTGRES: "True"
+      DB_SSL_REQUIRE: "True"
+      DEBUG: "False"
+      SKIP_DOTENV: "1"
+      STAGING_SECRET_KEY: ${{ secrets.STAGING_SECRET_KEY }}
+
+    steps:
+      # Fail fast (~2s): valida el secreto antes de instalar dependencias.
+      - name: Validate STAGING_DATABASE_URL
+        run: |
+          set -euo pipefail
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "ERROR: El secreto STAGING_DATABASE_URL esta vacio."
+            echo "Configura el secreto en Settings -> Environments -> staging."
+            exit 1
+          fi
+          case "$DATABASE_URL" in
+            sqlite*)
+              echo "ERROR: STAGING_DATABASE_URL apunta a SQLite. Debe ser una URL de PostgreSQL."
+              exit 1
+              ;;
+          esac
+          case "$DATABASE_URL" in
+            *:6543|*:6543/*|*:6543\?*)
+              echo "ERROR: STAGING_DATABASE_URL usa el puerto 6543 (Supabase transaction pooler)."
+              echo "El pooler transaccional :6543 rompe las migraciones DDL (CREATE/ALTER TABLE)."
+              echo "Usa la conexion Session/Direct (:5432) de Supabase en STAGING_DATABASE_URL."
+              exit 1
+              ;;
+          esac
+          echo "STAGING_DATABASE_URL validada (PostgreSQL directo :5432)."
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Show migrations plan
+        run: |
+          export SECRET_KEY="${STAGING_SECRET_KEY:-github-actions-migration-ephemeral-key}"
+          python manage.py showmigrations --plan
+
+      - name: Apply migrations
+        run: |
+          export SECRET_KEY="${STAGING_SECRET_KEY:-github-actions-migration-ephemeral-key}"
+          python manage.py migrate --noinput

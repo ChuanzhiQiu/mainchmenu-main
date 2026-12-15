@@ -6,6 +6,7 @@ Por directriz de tenancy estricta (Sección 2.A y 4 AGENTS.md), este processor
 NO expone listados de restaurantes ni flags de "superadmin global". Únicamente
 entrega la información del restaurante al que pertenece la sesión actual.
 """
+from django.conf import settings
 from django.urls import reverse
 
 
@@ -63,4 +64,29 @@ def tenant_navigation(request):
         "url_cajeros": reverse("Menu:cajeros_admin"),
         "url_configuracion": reverse("Menu:configuracion_general"),
         "url_resumen_dia": reverse("Menu:resumen_dia"),
+    }
+
+
+_LOCAL_ENV_LABELS = {
+    "staging": "STAGING",
+    "local": "LOCAL",
+    "test": "TEST",
+}
+
+
+def app_environment(request):
+    """
+    Expone el entorno lógico de la app (production | staging | local | test) y
+    el motor de BD activo para que `base.html` pueda mostrar un banner visible
+    únicamente fuera de producción.
+
+    No expone secretos: solo etiquetas de entorno y nombre del motor.
+    """
+    env = getattr(settings, "APP_ENV", "local") or "local"
+    engine = settings.DATABASES.get("default", {}).get("ENGINE", "") or ""
+    return {
+        "app_env": env,
+        "is_non_production": env != "production",
+        "app_env_label": _LOCAL_ENV_LABELS.get(env, str(env).upper()),
+        "db_engine_label": "PostgreSQL" if "postgresql" in engine else "SQLite",
     }

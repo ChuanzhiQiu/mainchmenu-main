@@ -1,0 +1,30 @@
+# ==============================================================================
+# POS Restaurante - PostgreSQL local de desarrollo (Docker Compose)
+# ------------------------------------------------------------------------------
+# Levanta una base PostgreSQL 16 compatible con el `DATABASE_URL` de `.env.example`.
+#   Uso:   docker compose up -d
+#   Datos: volumen nombrado `mainch_pgdata` (persisten entre reinicios).
+#   Puerto host configurable con LOCAL_PG_PORT (por defecto 5432).
+# ==============================================================================
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: mainch-pos-postgres
+    restart: unless-stopped
+    ports:
+      - "${LOCAL_PG_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: mainch_dev
+      POSTGRES_USER: mainch
+      POSTGRES_PASSWORD: mainch_dev_pass
+      TZ: America/Santiago
+    volumes:
+      - mainch_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mainch -d mainch_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mainch_pgdata:
