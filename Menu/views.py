@@ -38,6 +38,7 @@ from django.urls import reverse
 from datetime import datetime, timedelta, date
 from django.db.models.functions import TruncDay, Coalesce
 from collections import Counter
+from Menu.services.analisis_service import construir_desglose_periodo, desglose_vacio
 from Menu.services.inventory_service import descontar_stock_orden
 from Menu.services.delivery_service import procesar_orden_delivery_externa
 from Menu.services.pricing_service import (
@@ -2921,6 +2922,23 @@ def carta_rapida_menu(request):
 
 # -------------------- ANALISIS (DUEÑO / ADMIN) -----------------
 
+def _json_seguro_script(valor):
+    """Serializa ``valor`` a JSON apto para incrustar dentro de <script>.
+
+    Equivale a la protección de ``django.utils.html.json_script``: escapa los
+    caracteres que permiten cerrar la etiqueta <script> o romper el literal JS
+    (``</script>``, ``<!--``, separadores de línea Unicode).
+    """
+    return (
+        json.dumps(valor)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
 @admin_required
 def data_analisis(request):
     """
@@ -3093,23 +3111,15 @@ def data_analisis(request):
         hora_pico_val = max(horas_dict, key=horas_dict.get) if any(horas_dict.values()) else None
         hora_pico = f"{hora_pico_val:02d}:00 - {hora_pico_val+1:02d}:00" if hora_pico_val is not None and horas_dict[hora_pico_val] > 0 else "N/A"
 
-        # 5. Métodos de Pago
-        tipos_pago = (
-            ordenes_completadas.values("tipo_pago")
-            .annotate(cantidad=Count("id"), total=Sum("monto_total"))
-            .order_by("-cantidad")
-        )
-        tipos_pago_labels = [dato['tipo_pago'] or 'No especificado' for dato in tipos_pago]
-        tipos_pago_data = [dato['cantidad'] for dato in tipos_pago]
+        # 5. Desglose monetario del período (métodos de pago, canales y días en CLP).
+        #    Fuente de verdad Decimal: garantiza que cada desglose cuadre con el total.
+        desglose = construir_desglose_periodo(ordenes_completadas, restaurante)
 
-        # 6. Canales de Venta
-        canales_venta = (
-            ordenes_completadas.values("canal_venta")
-            .annotate(cantidad=Count("id"), total=Sum("monto_total"))
-            .order_by("-cantidad")
-        )
-        canales_venta_labels = [c['canal_venta'] or 'Local' for c in canales_venta]
-        canales_venta_data = [c['cantidad'] for c in canales_venta]
+        tipos_pago_labels = desglose["pagos_labels"]
+        tipos_pago_data = desglose["pagos_counts"]
+
+        canales_venta_labels = desglose["canales_labels"]
+        canales_venta_data = desglose["canales_counts"]
 
         # 7. Métricas Exclusivas de Evolución de Delivery
         ordenes_delivery = ordenes_completadas.filter(canal_venta__in=canales_delivery_list)
@@ -3165,6 +3175,7 @@ def data_analisis(request):
         tipos_pago_data = []
         canales_venta_labels = []
         canales_venta_data = []
+        desglose = desglose_vacio()
 
         total_delivery_facturado = 0.0
         total_delivery_pedidos = 0
@@ -3178,6 +3189,9 @@ def data_analisis(request):
         count_peya = 0
         delivery_tiempo_labels = []
         delivery_tiempo_data = []
+        # Fallback de rango: una fecha inválida nunca debe romper el render.
+        fecha_fin = timezone.localdate()
+        fecha_inicio = fecha_fin - timedelta(days=30)
 
     context = {
         # KPIs Numéricos Generales
@@ -3203,24 +3217,35 @@ def data_analisis(request):
         "count_ubereats": count_ubereats,
         "total_peya": total_peya,
         "count_peya": count_peya,
-        "delivery_tiempo_labels": json.dumps(delivery_tiempo_labels),
-        "delivery_tiempo_data": json.dumps(delivery_tiempo_data),
+        "delivery_tiempo_labels": _json_seguro_script(delivery_tiempo_labels),
+        "delivery_tiempo_data": _json_seguro_script(delivery_tiempo_data),
 
         # Gráficos JSON
-        "ventas_tiempo_labels": json.dumps(ventas_tiempo_labels),
-        "ventas_tiempo_data": json.dumps(ventas_tiempo_data),
-        "ingresos_tiempo_labels": json.dumps(ingresos_tiempo_labels),
-        "ingresos_tiempo_data": json.dumps(ingresos_tiempo_data),
-        "platos_labels": json.dumps(platos_labels),
-        "platos_data": json.dumps(platos_data),
+        "ventas_tiempo_labels": _json_seguro_script(ventas_tiempo_labels),
+        "ventas_tiempo_data": _json_seguro_script(ventas_tiempo_data),
+        "ingresos_tiempo_labels": _json_seguro_script(ingresos_tiempo_labels),
+        "ingresos_tiempo_data": _json_seguro_script(ingresos_tiempo_data),
+        "platos_labels": _json_seguro_script(platos_labels),
+        "platos_data": _json_seguro_script(platos_data),
         "ventas_por_item": ventas_por_item,
         "categorias_items": categorias_items,
-        "horas_labels": json.dumps(horas_labels),
-        "horas_data": json.dumps(horas_data),
-        "tipos_pago_labels": json.dumps(tipos_pago_labels),
-        "tipos_pago_data": json.dumps(tipos_pago_data),
-        "canales_venta_labels": json.dumps(canales_venta_labels),
-        "canales_venta_data": json.dumps(canales_venta_data),
+        "horas_labels": _json_seguro_script(horas_labels),
+        "horas_data": _json_seguro_script(horas_data),
+        "tipos_pago_labels": _json_seguro_script(tipos_pago_labels),
+        "tipos_pago_data": _json_seguro_script(tipos_pago_data),
+        "canales_venta_labels": _json_seguro_script(canales_venta_labels),
+        "canales_venta_data": _json_seguro_script(canales_venta_data),
+
+        # Desglose monetario del período (CLP, Decimal)
+        "total_periodo_clp": desglose["total_periodo_clp"],
+        "total_propinas_clp": desglose["total_propinas_clp"],
+        "tiene_pagos_divididos": desglose["tiene_pagos_divididos"],
+        "conciliacion_descuentos": desglose["conciliacion_descuentos"],
+        "desglose_pagos": desglose["desglose_pagos"],
+        "desglose_canales": desglose["desglose_canales"],
+        "desglose_diario": desglose["desglose_diario"],
+        "pagos_totales_json": _json_seguro_script(desglose["pagos_totales"]),
+        "canales_totales_json": _json_seguro_script(desglose["canales_totales"]),
 
         # Rango
         "fecha_inicio": fecha_inicio.strftime('%Y-%m-%d') if fecha_inicio else '',

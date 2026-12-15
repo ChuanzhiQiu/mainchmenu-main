@@ -100,6 +100,254 @@
     </div>
 
     <!-- ========================================================================= -->
+    <!-- SECCIÓN: DESGLOSE DEL TOTAL DEL PERÍODO ($ CLP) — CONCILIACIÓN Y TABLAS -->
+    <!-- ========================================================================= -->
+    <section id="desglose-periodo-clp" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/50">
+            <div class="flex items-center gap-2">
+                <i data-lucide="scale" class="w-5 h-5 text-emerald-600"></i>
+                <div>
+                    <h2 class="text-lg font-black text-slate-900">Desglose del Total del Período ($ CLP)</h2>
+                    <p class="text-xs text-slate-500">Conciliación de descuentos, métodos de pago, canales de venta y detalle día a día.</p>
+                </div>
+            </div>
+            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                <i data-lucide="calendar-range" class="w-3.5 h-3.5"></i>
+                <span>{{ fecha_inicio }} → {{ fecha_fin }}</span>
+            </span>
+        </div>
+
+        <!-- a) Conciliación de Descuentos -->
+        <div class="p-6 border-b border-slate-200 bg-slate-50/30" data-section="conciliacion-descuentos">
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2 mb-4">
+                <i data-lucide="receipt-text" class="w-4 h-4 text-sky-600"></i>
+                <span>Conciliación de Descuentos</span>
+            </h3>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <!-- Paso 1: Venta Bruta -->
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Venta Bruta</p>
+                    <p class="text-xl font-black text-slate-900 mt-1 tabular-nums whitespace-nowrap">${{ conciliacion_descuentos.venta_bruta|intdot }}</p>
+                    <p class="text-xs text-slate-500 mt-1">Total antes de descuentos</p>
+                </div>
+
+                <!-- Paso 2: Descuentos Manuales -->
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-amber-600">Descuentos Manuales</p>
+                    <p class="text-xl font-black text-amber-700 mt-1 tabular-nums whitespace-nowrap">-${{ conciliacion_descuentos.descuento_manual|intdot }}</p>
+                    <p class="text-xs text-slate-500 mt-1">{{ conciliacion_descuentos.ordenes_con_descuento_manual }} ped.</p>
+                </div>
+
+                <!-- Paso 3: Descuentos Promoción -->
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-rose-600">Descuentos Promoción</p>
+                    <p class="text-xl font-black text-rose-700 mt-1 tabular-nums whitespace-nowrap">-${{ conciliacion_descuentos.descuento_promocion|intdot }}</p>
+                    <p class="text-xs text-slate-500 mt-1">{{ conciliacion_descuentos.ordenes_con_descuento_promocion }} ped.</p>
+                </div>
+
+                <!-- Paso 4: Total Neto Facturado -->
+                <div class="bg-gradient-to-br from-emerald-600 to-emerald-700 text-white p-4 rounded-2xl shadow-md">
+                    <div class="flex items-start justify-between gap-2">
+                        <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-100">Total Neto Facturado</p>
+                        {% if conciliacion_descuentos.total_descuentos > 0 %}
+                        <span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-white/20 text-white whitespace-nowrap">{{ conciliacion_descuentos.tasa_descuento_pct|floatformat:1 }}% desc.</span>
+                        {% endif %}
+                    </div>
+                    <p class="text-2xl font-black mt-1 tabular-nums whitespace-nowrap">${{ total_periodo_clp|intdot }}</p>
+                    <p class="text-xs text-emerald-100 mt-1">{{ total_ordenes_completadas }} pedidos completados</p>
+                </div>
+            </div>
+
+            {% if total_propinas_clp > 0 %}
+            <p class="mt-4 inline-flex items-start gap-2 text-xs font-semibold text-slate-600 bg-slate-100 border border-slate-200 rounded-lg px-3 py-2">
+                <i data-lucide="info" class="w-4 h-4 text-slate-500 shrink-0"></i>
+                <span>Propinas registradas en pagos (no incluidas en el neto): ${{ total_propinas_clp|intdot }}</span>
+            </p>
+            {% endif %}
+        </div>
+
+        <!-- b) Desglose por Método de Pago y por Canal de Venta -->
+        <div class="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Card 1: Método de Pago -->
+            <div class="border border-slate-200 rounded-2xl overflow-hidden" data-table="desglose-pagos">
+                <div class="px-4 py-3 bg-slate-50 border-b border-slate-200">
+                    <h3 id="titulo-desglose-pagos" class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <i data-lucide="credit-card" class="w-4 h-4 text-sky-600"></i>
+                        <span>Desglose por Método de Pago ($ CLP)</span>
+                    </h3>
+                </div>
+                <div tabindex="0" role="region" aria-labelledby="titulo-desglose-pagos"
+                     class="overflow-x-auto max-h-96 overflow-y-auto">
+                    <table class="w-full text-left border-collapse">
+                        <caption class="sr-only">Desglose de ventas del período por método de pago, con pedidos, ticket promedio, porcentaje y total en pesos chilenos.</caption>
+                        <thead class="sticky top-0 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                            <tr>
+                                <th scope="col" class="py-3 px-4">Método</th>
+                                <th scope="col" class="py-3 px-4 text-center">Pedidos</th>
+                                <th scope="col" class="py-3 px-4 text-right">Ticket Prom.</th>
+                                <th scope="col" class="py-3 px-4 text-right">%</th>
+                                <th scope="col" class="py-3 px-4 text-right">Total $</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 text-sm">
+                            {% for row in desglose_pagos %}
+                            <tr class="hover:bg-sky-50/30 transition-colors">
+                                <th scope="row" class="py-2.5 px-4 font-bold text-slate-900 whitespace-nowrap">{{ row.label }}</th>
+                                <td class="py-2.5 px-4 text-center font-mono text-xs text-slate-700 tabular-nums">{{ row.cantidad }}</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">${{ row.ticket_promedio|intdot }}</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">{{ row.porcentaje|floatformat:1 }}%</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs font-semibold text-slate-800 whitespace-nowrap tabular-nums">${{ row.total|intdot }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="5" class="py-10 text-center text-slate-400">No hay ventas completadas en este período.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                        <tfoot class="bg-slate-50 border-t-2 border-slate-200 text-sm font-black text-slate-900">
+                            <tr>
+                                <th scope="row" class="py-3 px-4">Total del Período</th>
+                                <td class="py-3 px-4 text-center font-mono text-xs tabular-nums">{{ total_ordenes_completadas }}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">${{ ticket_promedio|intdot }}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">{% if total_periodo_clp > 0 %}100,0%{% else %}0,0%{% endif %}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">${{ total_periodo_clp|intdot }}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+                {% if tiene_pagos_divididos %}
+                <p class="px-4 py-2.5 text-[11px] text-slate-500 bg-slate-50/70 border-t border-slate-200 flex items-start gap-1.5">
+                    <i data-lucide="info" class="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5"></i>
+                    <span>Hay pagos divididos en el período: cada pedido se cuenta en cada método utilizado, mientras que el total en CLP coincide exactamente con el Total Facturado.</span>
+                </p>
+                {% endif %}
+            </div>
+
+            <!-- Card 2: Canal de Venta -->
+            <div class="border border-slate-200 rounded-2xl overflow-hidden" data-table="desglose-canales">
+                <div class="px-4 py-3 bg-slate-50 border-b border-slate-200">
+                    <h3 id="titulo-desglose-canales" class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <i data-lucide="truck" class="w-4 h-4 text-amber-600"></i>
+                        <span>Desglose por Canal de Venta ($ CLP)</span>
+                    </h3>
+                </div>
+                <div tabindex="0" role="region" aria-labelledby="titulo-desglose-canales"
+                     class="overflow-x-auto max-h-96 overflow-y-auto">
+                    <table class="w-full text-left border-collapse">
+                        <caption class="sr-only">Desglose de ventas del período por canal de venta, con pedidos, ticket promedio, porcentaje y total en pesos chilenos.</caption>
+                        <thead class="sticky top-0 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                            <tr>
+                                <th scope="col" class="py-3 px-4">Canal</th>
+                                <th scope="col" class="py-3 px-4 text-center">Pedidos</th>
+                                <th scope="col" class="py-3 px-4 text-right">Ticket Prom.</th>
+                                <th scope="col" class="py-3 px-4 text-right">%</th>
+                                <th scope="col" class="py-3 px-4 text-right">Total $</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 text-sm">
+                            {% for row in desglose_canales %}
+                            <tr class="hover:bg-amber-50/30 transition-colors">
+                                <th scope="row" class="py-2.5 px-4 font-bold text-slate-900 whitespace-nowrap">{{ row.label }}</th>
+                                <td class="py-2.5 px-4 text-center font-mono text-xs text-slate-700 tabular-nums">{{ row.cantidad }}</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">${{ row.ticket_promedio|intdot }}</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">{{ row.porcentaje|floatformat:1 }}%</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs font-semibold text-slate-800 whitespace-nowrap tabular-nums">${{ row.total|intdot }}</td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="5" class="py-10 text-center text-slate-400">No hay ventas completadas en este período.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                        <tfoot class="bg-slate-50 border-t-2 border-slate-200 text-sm font-black text-slate-900">
+                            <tr>
+                                <th scope="row" class="py-3 px-4">Total del Período</th>
+                                <td class="py-3 px-4 text-center font-mono text-xs tabular-nums">{{ total_ordenes_completadas }}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">${{ ticket_promedio|intdot }}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">{% if total_periodo_clp > 0 %}100,0%{% else %}0,0%{% endif %}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">${{ total_periodo_clp|intdot }}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- c) Desglose Diario del Período -->
+        <div class="px-6 pb-6" data-table="desglose-diario">
+            <div class="border border-slate-200 rounded-2xl overflow-hidden">
+                <div class="px-4 py-3 bg-slate-50 border-b border-slate-200">
+                    <h3 id="titulo-desglose-diario" class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <i data-lucide="calendar-days" class="w-4 h-4 text-indigo-600"></i>
+                        <span>Desglose Diario del Período ($ CLP)</span>
+                    </h3>
+                </div>
+                <div tabindex="0" role="region" aria-labelledby="titulo-desglose-diario"
+                     class="overflow-x-auto max-h-96 overflow-y-auto">
+                    <table class="w-full text-left border-collapse">
+                        <caption class="sr-only">Desglose diario del período con venta bruta, descuentos, ticket promedio, porcentaje y total neto en pesos chilenos.</caption>
+                        <thead class="sticky top-0 z-10 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                            <tr>
+                                <th scope="col" class="py-3 px-4">Fecha</th>
+                                <th scope="col" class="py-3 px-4 text-center">Pedidos</th>
+                                <th scope="col" class="py-3 px-4 text-right">Venta Bruta</th>
+                                <th scope="col" class="py-3 px-4 text-right">Descuentos</th>
+                                <th scope="col" class="py-3 px-4 text-right">Ticket Prom.</th>
+                                <th scope="col" class="py-3 px-4 text-right">%</th>
+                                <th scope="col" class="py-3 px-4 text-right">Total Neto $</th>
+                                <th scope="col" class="py-3 px-4 text-right">Detalle</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 text-sm">
+                            {% for dia in desglose_diario %}
+                            <tr class="hover:bg-indigo-50/30 transition-colors">
+                                <th scope="row" class="py-2.5 px-4 font-bold text-slate-900 whitespace-nowrap">
+                                    <span class="text-slate-500 font-semibold mr-1">{{ dia.dia_semana }}</span>{{ dia.fecha_display }}
+                                </th>
+                                <td class="py-2.5 px-4 text-center font-mono text-xs text-slate-700 tabular-nums">{{ dia.cantidad }}</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">${{ dia.venta_bruta|intdot }}</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums {% if dia.descuentos > 0 %}text-rose-600 font-semibold{% else %}text-slate-400{% endif %}">{% if dia.descuentos > 0 %}-${{ dia.descuentos|intdot }}{% else %}$0{% endif %}</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">${{ dia.ticket_promedio|intdot }}</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">{{ dia.porcentaje|floatformat:1 }}%</td>
+                                <td class="py-2.5 px-4 text-right font-mono text-xs font-black text-slate-900 whitespace-nowrap tabular-nums">${{ dia.total|intdot }}</td>
+                                <td class="py-2.5 px-4 text-right whitespace-nowrap">
+                                    {% if url_resumen_dia %}
+                                    <a href="{{ url_resumen_dia }}?fecha={{ dia.fecha_iso }}"
+                                       class="inline-flex items-center gap-1 text-xs font-bold text-sky-600 hover:text-sky-800 hover:underline">
+                                        <span>Ver día</span>
+                                        <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
+                                    </a>
+                                    {% else %}
+                                    <span class="text-xs text-slate-300">—</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="8" class="py-10 text-center text-slate-400">No hay ventas completadas en este período.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                        <tfoot class="bg-slate-50 border-t-2 border-slate-200 text-sm font-black text-slate-900">
+                            <tr>
+                                <th scope="row" class="py-3 px-4">Total del Período</th>
+                                <td class="py-3 px-4 text-center font-mono text-xs tabular-nums">{{ total_ordenes_completadas }}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">${{ conciliacion_descuentos.venta_bruta|intdot }}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">{% if conciliacion_descuentos.total_descuentos > 0 %}-${{ conciliacion_descuentos.total_descuentos|intdot }}{% else %}$0{% endif %}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">${{ ticket_promedio|intdot }}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">{% if total_periodo_clp > 0 %}100,0%{% else %}0,0%{% endif %}</td>
+                                <td class="py-3 px-4 text-right font-mono text-xs whitespace-nowrap tabular-nums">${{ total_periodo_clp|intdot }}</td>
+                                <td class="py-3 px-4 text-right text-slate-300">—</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ========================================================================= -->
     <!-- NUEVA SECCIÓN: EVOLUCIÓN Y RENDIMIENTO DEL DELIVERY (UBER EATS / PEYA)   -->
     <!-- ========================================================================= -->
     <div class="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-slate-700">
@@ -218,19 +466,35 @@
         <!-- Gráficos 4 & 5: Canales y Formas de Pago -->
         <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-                <h2 class="text-sm font-bold text-slate-900 mb-2 flex items-center gap-1.5">
-                    <i data-lucide="credit-card" class="w-4 h-4 text-sky-600"></i>
-                    <span>Métodos de Pago</span>
-                </h2>
+                <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                    <h2 class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                        <i data-lucide="credit-card" class="w-4 h-4 text-sky-600"></i>
+                        <span>Métodos de Pago</span>
+                    </h2>
+                    <div role="group" aria-label="Métrica del gráfico de métodos de pago" class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                        <button type="button" class="chart-mode-btn px-2 py-1 rounded-md text-[11px] font-bold transition bg-white text-sky-700 shadow-sm"
+                                data-chart-target="chartPagos" data-chart-mode="clp" aria-pressed="true">$ CLP</button>
+                        <button type="button" class="chart-mode-btn px-2 py-1 rounded-md text-[11px] font-bold transition text-slate-500 hover:text-slate-700"
+                                data-chart-target="chartPagos" data-chart-mode="cantidad" aria-pressed="false">Pedidos</button>
+                    </div>
+                </div>
                 <div class="h-56">
                     <canvas id="chartPagos"></canvas>
                 </div>
             </div>
             <div>
-                <h2 class="text-sm font-bold text-slate-900 mb-2 flex items-center gap-1.5">
-                    <i data-lucide="truck" class="w-4 h-4 text-amber-600"></i>
-                    <span>Distribución de Canales</span>
-                </h2>
+                <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                    <h2 class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                        <i data-lucide="truck" class="w-4 h-4 text-amber-600"></i>
+                        <span>Distribución de Canales</span>
+                    </h2>
+                    <div role="group" aria-label="Métrica del gráfico de canales de venta" class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                        <button type="button" class="chart-mode-btn px-2 py-1 rounded-md text-[11px] font-bold transition bg-white text-amber-700 shadow-sm"
+                                data-chart-target="chartCanales" data-chart-mode="clp" aria-pressed="true">$ CLP</button>
+                        <button type="button" class="chart-mode-btn px-2 py-1 rounded-md text-[11px] font-bold transition text-slate-500 hover:text-slate-700"
+                                data-chart-target="chartCanales" data-chart-mode="cantidad" aria-pressed="false">Pedidos</button>
+                    </div>
+                </div>
                 <div class="h-56">
                     <canvas id="chartCanales"></canvas>
                 </div>
@@ -322,6 +586,30 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const deliveryTiempoLabels = {{ delivery_tiempo_labels|safe }};
     const deliveryTiempoData = {{ delivery_tiempo_data|safe }};
+
+    // Totales CLP del período por método de pago y por canal de venta.
+    const pagosTotales = {{ pagos_totales_json|safe }};
+    const canalesTotales = {{ canales_totales_json|safe }};
+
+    // Sumas precomputadas una sola vez (CLP y pedidos) para tooltips y porcentajes.
+    const totalPagosClp = pagosTotales.reduce((acc, v) => acc + Number(v), 0);
+    const totalPagosPedidos = pagosData.reduce((acc, v) => acc + Number(v), 0);
+    const totalCanalesClp = canalesTotales.reduce((acc, v) => acc + Number(v), 0);
+    const totalCanalesPedidos = canalesData.reduce((acc, v) => acc + Number(v), 0);
+
+    // Formatea montos en pesos chilenos con punto de miles: $12.500.
+    const formatCLP = (val) => {
+        const numero = Number(val);
+        if (!isFinite(numero)) return '$0';
+        const entero = Math.round(numero);
+        const signo = entero < 0 ? '-' : '';
+        const abs = Math.abs(entero);
+        return signo + '$' + String(abs).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    };
+
+    // Registro de gráficos doughnut con doble dataset (CLP / Pedidos) y modo deseado.
+    const doughnutRegistry = {};
+    const doughnutModes = { chartPagos: 'clp', chartCanales: 'clp' };
 
     // Chart.js sin animaciones y a 1x: menos trabajo de GPU/CPU en analítica densa.
     Chart.defaults.animation = false;
@@ -444,47 +732,138 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     };
 
-    // 4. Gráfico Métodos de Pago (Doughnut)
+    // 4. Gráfico Métodos de Pago (Doughnut con toggle CLP / Pedidos)
     const initPagos = () => {
         const ctxPagos = document.getElementById('chartPagos');
         if (!ctxPagos) return;
-        new Chart(ctxPagos, {
+        doughnutRegistry.chartPagos = new Chart(ctxPagos, {
             type: 'doughnut',
             data: {
                 labels: pagosLabels.length ? pagosLabels : ['Sin datos'],
                 datasets: [{
-                    data: pagosData.length ? pagosData : [1],
+                    data: doughnutModes.chartPagos === 'cantidad'
+                        ? (pagosData.length ? pagosData : [1])
+                        : (pagosTotales.length ? pagosTotales : [1]),
                     backgroundColor: ['#0284c7', '#10b981', '#f59e0b', '#8b5cf6', '#94a3b8']
                 }]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: { legend: { position: 'bottom' } }
+                plugins: {
+                    legend: { position: 'bottom' },
+                    tooltip: {
+                        callbacks: {
+                            label: (context) => {
+                                const label = context.label ? context.label : '';
+                                const idx = context.dataIndex;
+                                const valorClp = typeof pagosTotales[idx] === 'undefined' ? 0 : Number(pagosTotales[idx]);
+                                const pedidos = typeof pagosData[idx] === 'undefined' ? 0 : Number(pagosData[idx]);
+                                if (doughnutModes.chartPagos === 'cantidad') {
+                                    // El corte del anillo es por pedidos: el % debe corresponder a ése.
+                                    const pctPedidos = totalPagosPedidos > 0 ? (pedidos / totalPagosPedidos) * 100 : 0;
+                                    return label + ': ' + pedidos + ' ped. (' + pctPedidos.toFixed(1).replace('.', ',') + '%) · ' + formatCLP(valorClp);
+                                }
+                                const pctClp = totalPagosClp > 0 ? (valorClp / totalPagosClp) * 100 : 0;
+                                return label + ': ' + formatCLP(valorClp) + ' (' + pctClp.toFixed(1).replace('.', ',') + '%) · ' + pedidos + ' ped.';
+                            }
+                        }
+                    }
+                }
             }
         });
     };
 
-    // 5. Gráfico Canales de Venta (Doughnut)
+    // 5. Gráfico Canales de Venta (Doughnut con toggle CLP / Pedidos)
     const initCanales = () => {
         const ctxCanales = document.getElementById('chartCanales');
         if (!ctxCanales) return;
-        new Chart(ctxCanales, {
+        doughnutRegistry.chartCanales = new Chart(ctxCanales, {
             type: 'doughnut',
             data: {
                 labels: canalesLabels.length ? canalesLabels : ['Sin datos'],
                 datasets: [{
-                    data: canalesData.length ? canalesData : [1],
+                    data: doughnutModes.chartCanales === 'cantidad'
+                        ? (canalesData.length ? canalesData : [1])
+                        : (canalesTotales.length ? canalesTotales : [1]),
                     backgroundColor: ['#f59e0b', '#3b82f6', '#10b981', '#ec4899', '#8b5cf6']
                 }]
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: { legend: { position: 'bottom' } }
+                plugins: {
+                    legend: { position: 'bottom' },
+                    tooltip: {
+                        callbacks: {
+                            label: (context) => {
+                                const label = context.label ? context.label : '';
+                                const idx = context.dataIndex;
+                                const valorClp = typeof canalesTotales[idx] === 'undefined' ? 0 : Number(canalesTotales[idx]);
+                                const pedidos = typeof canalesData[idx] === 'undefined' ? 0 : Number(canalesData[idx]);
+                                if (doughnutModes.chartCanales === 'cantidad') {
+                                    // El corte del anillo es por pedidos: el % debe corresponder a ése.
+                                    const pctPedidos = totalCanalesPedidos > 0 ? (pedidos / totalCanalesPedidos) * 100 : 0;
+                                    return label + ': ' + pedidos + ' ped. (' + pctPedidos.toFixed(1).replace('.', ',') + '%) · ' + formatCLP(valorClp);
+                                }
+                                const pctClp = totalCanalesClp > 0 ? (valorClp / totalCanalesClp) * 100 : 0;
+                                return label + ': ' + formatCLP(valorClp) + ' (' + pctClp.toFixed(1).replace('.', ',') + '%) · ' + pedidos + ' ped.';
+                            }
+                        }
+                    }
+                }
             }
         });
     };
+
+    // Datasets alternativos por gráfico doughnut.
+    const doughnutDatasets = {
+        chartPagos: {
+            clp: pagosTotales.length ? pagosTotales : [1],
+            cantidad: pagosData.length ? pagosData : [1]
+        },
+        chartCanales: {
+            clp: canalesTotales.length ? canalesTotales : [1],
+            cantidad: canalesData.length ? canalesData : [1]
+        }
+    };
+
+    // Toggles segmentados ($ CLP / Pedidos) de los gráficos doughnut.
+    const chartModeButtons = document.querySelectorAll('.chart-mode-btn');
+    chartModeButtons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-chart-target');
+            const mode = btn.getAttribute('data-chart-mode');
+            if (!target || !mode) return;
+            const datasets = doughnutDatasets[target];
+            if (!datasets) return;
+            if (typeof datasets[mode] === 'undefined') return;
+
+            doughnutModes[target] = mode;
+
+            const chart = doughnutRegistry[target];
+            if (chart) {
+                chart.data.datasets[0].data = datasets[mode];
+                chart.update();
+            }
+
+            const groupButtons = document.querySelectorAll('.chart-mode-btn[data-chart-target="' + target + '"]');
+            groupButtons.forEach((other) => {
+                const active = other.getAttribute('data-chart-mode') === mode;
+                other.setAttribute('aria-pressed', active ? 'true' : 'false');
+                other.classList.toggle('bg-white', active);
+                other.classList.toggle('shadow-sm', active);
+                other.classList.toggle('text-slate-500', !active);
+                if (active) {
+                    other.classList.add(target === 'chartPagos' ? 'text-sky-700' : 'text-amber-700');
+                    other.classList.remove(target === 'chartPagos' ? 'text-amber-700' : 'text-sky-700');
+                } else {
+                    other.classList.remove('text-sky-700');
+                    other.classList.remove('text-amber-700');
+                }
+            });
+        });
+    });
 
     // Inicialización diferida: solo se construye el chart cuando su canvas se acerca al viewport.
     const lazyCharts = [
