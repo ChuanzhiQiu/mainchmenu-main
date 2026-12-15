@@ -1,6 +1,6 @@
 import json
 from decimal import Decimal
-from django.test import TestCase, Client
+from django.test import TestCase, Client, override_settings
 from django.urls import reverse
 from unittest.mock import patch
 from django.contrib.auth.models import User
@@ -58,6 +58,7 @@ class HardwarePrinterDecouplingTests(TestCase):
         self.assertIn("Combo Almuerzo", texto)
         self.assertIn("Entrada Ensalada", texto)
 
+    @override_settings(PRINTER_ENABLED=True)
     def test_printer_adapter_error_handling(self):
         """Verifica captura segura de errores de impresora física."""
         with patch("Menu.utils.win32print", create=True) as mock_win:

@@ -1,0 +1,92 @@
+name: Migrate Production DB (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "migrate-production" to confirm running migrations on production'
+        required: true
+        type: string
+
+# NUNCA cancelar una migracion en curso.
+concurrency:
+  group: migrate-production
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    environment: production
+
+    env:
+      DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+      APP_ENV: production
+      REQUIRE_POSTGRES: "True"
+      DB_SSL_REQUIRE: "True"
+      DEBUG: "False"
+      SKIP_DOTENV: "1"
+      PROD_SECRET_KEY: ${{ secrets.PROD_SECRET_KEY }}
+      CONFIRM_INPUT: ${{ inputs.confirm }}
+
+    steps:
+      - name: Guard (branch, confirmation, DATABASE_URL)
+        run: |
+          set -euo pipefail
+
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "ERROR: Este workflow solo puede ejecutarse desde la rama 'main' (ref actual: ${GITHUB_REF})."
+            exit 1
+          fi
+
+          if [ "${CONFIRM_INPUT}" != "migrate-production" ]; then
+            echo "ERROR: Confirmacion invalida. Debes escribir exactamente: migrate-production"
+            exit 1
+          fi
+
+          if [ -z "${DATABASE_URL:-}" ]; then
+            echo "ERROR: El secreto PROD_DATABASE_URL esta vacio."
+            echo "Configura el secreto en Settings -> Environments -> production."
+            exit 1
+          fi
+
+          case "$DATABASE_URL" in
+            sqlite*)
+              echo "ERROR: PROD_DATABASE_URL apunta a SQLite. Debe ser una URL de PostgreSQL."
+              exit 1
+              ;;
+          esac
+
+          case "$DATABASE_URL" in
+            *:6543|*:6543/*|*:6543\?*)
+              echo "ERROR: PROD_DATABASE_URL usa el puerto 6543 (Supabase transaction pooler)."
+              echo "El pooler transaccional :6543 rompe las migraciones DDL (CREATE/ALTER TABLE)."
+              echo "Usa la conexion Session/Direct (:5432) de Supabase en PROD_DATABASE_URL."
+              exit 1
+              ;;
+          esac
+
+          echo "Guard OK: rama main, confirmacion valida y PROD_DATABASE_URL PostgreSQL directo (:5432)."
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Show migrations plan
+        run: |
+          export SECRET_KEY="${PROD_SECRET_KEY:-github-actions-migration-ephemeral-key}"
+          python manage.py showmigrations --plan
+
+      - name: Apply migrations
+        run: |
+          export SECRET_KEY="${PROD_SECRET_KEY:-github-actions-migration-ephemeral-key}"
+          python manage.py migrate --noinput
