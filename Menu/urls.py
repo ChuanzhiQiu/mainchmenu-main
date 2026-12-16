@@ -125,6 +125,8 @@ tenant_patterns = [
     path('resumen-dia/', tenant_action(views.resumen_dia), name='tenant_resumen_dia'),
     path('api/configuracion/dispositivo/', tenant_action(views.api_guardar_configuracion_dispositivo), name='tenant_api_configuracion_dispositivo'),
     path('api/ordenes/<int:orden_id>/datos-impresion/', tenant_action(views.api_ticket_datos_impresion), name='tenant_api_ticket_datos_impresion'),
+    path('ordenes/<int:orden_id>/marcar-impresa/', tenant_action(views.marcar_comanda_impresa), name='tenant_marcar_comanda_impresa'),
+    path('api/whatsapp/pendientes-impresion/', tenant_action(views.api_whatsapp_pendientes_impresion), name='tenant_api_whatsapp_pendientes_impresion'),
 ]
 
 
@@ -222,6 +224,9 @@ urlpatterns = [
     path('api/turno/cerrar/', views.api_turno_cerrar, name='api_turno_cerrar'),
     path('api/turno/forzar-cierre/', views.api_turno_forzar_cierre, name='api_turno_forzar_cierre'),
 
+    # 2.5-bis-bis WhatsApp Bot (CHATBOT_MAINCH_V1) fail-closed order ingestion
+    path('api/integrations/whatsapp/orders/', views.whatsapp_orders_api, name='whatsapp_orders_api'),
+
     # 2.5-bis Uber Eats Marketplace REST API (Legacy Fallbacks)
     path('api/uber-eats/config/', views_uber_eats.uber_eats_config_api, name='uber_eats_config'),
     path('api/uber-eats/store/status/', views_uber_eats.uber_eats_store_status_api, name='uber_eats_store_status'),
@@ -236,4 +241,6 @@ urlpatterns = [
     path('resumen-dia/', views.resumen_dia, name='resumen_dia'),
     path('api/configuracion/dispositivo/', views.api_guardar_configuracion_dispositivo, name='api_guardar_configuracion_dispositivo'),
     path('api/ordenes/<int:orden_id>/datos-impresion/', views.api_ticket_datos_impresion, name='api_ticket_datos_impresion'),
+    path('ordenes/<int:orden_id>/marcar-impresa/', views.marcar_comanda_impresa, name='marcar_comanda_impresa'),
+    path('api/whatsapp/pendientes-impresion/', views.api_whatsapp_pendientes_impresion, name='api_whatsapp_pendientes_impresion'),
 ]

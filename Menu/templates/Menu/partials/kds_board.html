@@ -64,6 +64,23 @@
                                 {% if pedido.order_id_externo %}
                                     <p class="text-[11px] font-mono text-slate-400 mt-0.5">Ext ID: {{ pedido.order_id_externo }}</p>
                                 {% endif %}
+                                {% if pedido.canal_venta == 'Whatsapp' %}
+                                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                        {% if not pedido.comanda_impresa_en %}
+                                            <span data-badge="sin-imprimir" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500 text-slate-950">
+                                                <span class="w-1.5 h-1.5 rounded-full bg-slate-950 animate-pulse"></span>
+                                                <span>NUEVO · SIN IMPRIMIR</span>
+                                            </span>
+                                        {% else %}
+                                            <span data-badge="impresa" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                                                <span>IMPRESA {{ pedido.comanda_impresa_en|date:"H:i" }}</span>
+                                            </span>
+                                        {% endif %}
+                                    </div>
+                                    {% if pedido.telefono_cliente %}
+                                        <p class="text-[11px] font-semibold text-emerald-300">Tel: {{ pedido.telefono_cliente }}</p>
+                                    {% endif %}
+                                {% endif %}
                                 {% if pedido.detalles_entrega %}
                                     <p class="text-[11px] text-amber-300 font-semibold mt-0.5 truncate">{{ pedido.detalles_entrega }}</p>
                                 {% endif %}
@@ -117,11 +134,14 @@
                             <ul class="space-y-2 divide-y divide-slate-700/60">
                                 {% for item in pedido.items.all %}
                                     {% if item.plato %}
-                                        <li class="pt-2 flex items-start justify-between text-sm leading-snug">
+                                        <li class="pt-2 text-sm leading-snug">
                                             <div class="flex items-start gap-1.5">
                                                 <span class="font-bold text-amber-400 min-w-[24px]">{{ item.cantidad }}x</span>
                                                 <span class="font-semibold text-slate-200">{{ item.plato.nombre }}</span>
                                             </div>
+                                            {% if item.notas %}
+                                                <div class="pl-7 mt-1 text-[12px] font-bold text-amber-300 leading-snug">* {{ item.notas }}</div>
+                                            {% endif %}
                                         </li>
                                     {% elif item.menu %}
                                         <li class="pt-2 text-sm leading-snug">
@@ -129,6 +149,9 @@
                                                 <span class="font-bold text-purple-400 min-w-[24px]">{{ item.cantidad }}x</span>
                                                 <span>[COMBO] {{ item.menu.nombre }}</span>
                                             </div>
+                                            {% if item.notas %}
+                                                <div class="pl-7 mt-1 text-[12px] font-bold text-amber-300 leading-snug">* {{ item.notas }}</div>
+                                            {% endif %}
                                             {% if item.menu.platos.all %}
                                                 <ul class="pl-7 mt-1 space-y-0.5 text-xs text-slate-400">
                                                     {% for sub_plato in item.menu.platos.all %}
@@ -148,11 +171,17 @@
                                 <span class="font-black text-emerald-400 text-sm">${{ pedido.monto_total|intdot }}</span>
                             </div>
                             <div class="flex items-center gap-2">
-                                <a href="{% url 'Menu:ticket_orden' pedido.id %}?format=80mm" target="_blank" rel="noopener noreferrer"
-                                   class="p-2 text-slate-300 hover:text-white bg-slate-700 hover:bg-slate-600 border border-slate-600 rounded-lg text-xs font-semibold transition"
-                                   title="Ticket">
+                                <button type="button"
+                                        class="btn-imprimir-kds inline-flex items-center gap-1.5 rounded-lg text-xs font-bold shadow-sm transition {% if pedido.canal_venta == 'Whatsapp' and not pedido.comanda_impresa_en %}px-3 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 {% else %}p-2 bg-slate-700 hover:bg-slate-600 text-slate-300 hover:text-white border border-slate-600{% endif %}"
+                                        data-id="{{ pedido.id }}"
+                                        data-canal="{{ pedido.canal_venta }}"
+                                        data-url-datos="/r/{{ restaurante.slug }}/api/ordenes/{{ pedido.id }}/datos-impresion/"
+                                        data-url-marcar="/r/{{ restaurante.slug }}/ordenes/{{ pedido.id }}/marcar-impresa/"
+                                        data-url-fallback="{% url 'Menu:ticket_orden' pedido.id %}?format=80mm"
+                                        title="Imprimir comanda">
                                     <i data-lucide="printer" class="w-4 h-4"></i>
-                                </a>
+                                    {% if pedido.canal_venta == 'Whatsapp' and not pedido.comanda_impresa_en %}<span>Imprimir comanda</span>{% endif %}
+                                </button>
                                 {% if pedido.es_editable and not pedido.tiene_pagos %}
                                     <a class="btn-editar-kds px-3 py-2 text-slate-100 bg-slate-700 hover:bg-slate-600 border border-slate-600 rounded-lg text-xs font-bold shadow-sm transition inline-flex items-center gap-1.5 no-underline"
                                        title="Editar orden en cocina"
@@ -202,7 +231,7 @@
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
                 {% for pedido in pedidos_local %}
                     <div id="order-card-{{ pedido.id }}"
-                         class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col justify-between hover:shadow-md transition duration-200"
+                         class="rounded-xl shadow-sm overflow-hidden flex flex-col justify-between hover:shadow-md transition duration-200 {% if pedido.canal_venta == 'Whatsapp' %}bg-emerald-50 border-2 border-emerald-500{% else %}bg-white border border-slate-200{% endif %}"
                          data-order-id="{{ pedido.id }}">
                         
                         <!-- Header -->
@@ -219,6 +248,28 @@
                                 <h3 class="font-bold text-slate-800 text-base mt-1 truncate" title="{{ pedido.cliente }}">
                                     {{ pedido.cliente }}
                                 </h3>
+                                {% if pedido.canal_venta == 'Whatsapp' %}
+                                <div class="mt-1.5 space-y-1">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        {% if not pedido.comanda_impresa_en %}
+                                            <span data-badge="sin-imprimir" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-600 text-white border border-emerald-700 shadow-sm">
+                                                <span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>
+                                                <span>NUEVO · SIN IMPRIMIR</span>
+                                            </span>
+                                        {% else %}
+                                            <span data-badge="impresa" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                                <span>IMPRESA {{ pedido.comanda_impresa_en|date:"H:i" }}</span>
+                                            </span>
+                                        {% endif %}
+                                    </div>
+                                    {% if pedido.order_id_externo %}
+                                        <p class="text-[11px] font-mono font-bold text-emerald-800">Folio: {{ pedido.order_id_externo }}</p>
+                                    {% endif %}
+                                    {% if pedido.telefono_cliente %}
+                                        <p class="text-[11px] font-semibold text-emerald-700">Tel: {{ pedido.telefono_cliente }}</p>
+                                    {% endif %}
+                                </div>
+                                {% endif %}
                                 {% if pedido.detalles_entrega %}
                                     <p class="text-[11px] text-amber-700 font-semibold mt-0.5 truncate">{{ pedido.detalles_entrega }}</p>
                                 {% endif %}
@@ -272,11 +323,14 @@
                             <ul class="space-y-2 divide-y divide-slate-100">
                                 {% for item in pedido.items.all %}
                                     {% if item.plato %}
-                                        <li class="pt-2 flex items-start justify-between text-sm leading-snug">
+                                        <li class="pt-2 text-sm leading-snug">
                                             <div class="flex items-start gap-1.5">
                                                 <span class="font-bold text-amber-600 min-w-[24px]">{{ item.cantidad }}x</span>
                                                 <span class="font-semibold text-slate-800">{{ item.plato.nombre }}</span>
                                             </div>
+                                            {% if item.notas %}
+                                                <div class="pl-7 mt-1 text-[12px] font-black text-rose-700 leading-snug">* {{ item.notas }}</div>
+                                            {% endif %}
                                         </li>
                                     {% elif item.menu %}
                                         <li class="pt-2 text-sm leading-snug">
@@ -284,6 +338,9 @@
                                                 <span class="font-bold text-indigo-600 min-w-[24px]">{{ item.cantidad }}x</span>
                                                 <span>[COMBO] {{ item.menu.nombre }}</span>
                                             </div>
+                                            {% if item.notas %}
+                                                <div class="pl-7 mt-1 text-[12px] font-black text-rose-700 leading-snug">* {{ item.notas }}</div>
+                                            {% endif %}
                                             {% if item.menu.platos.all %}
                                                 <ul class="pl-7 mt-1 space-y-0.5 text-xs text-slate-500">
                                                     {% for sub_plato in item.menu.platos.all %}
@@ -303,11 +360,17 @@
                                 <span class="font-bold text-slate-800 text-sm">${{ pedido.monto_total|intdot }}</span>
                             </div>
                             <div class="flex items-center gap-2">
-                                <a href="{% url 'Menu:ticket_orden' pedido.id %}?format=80mm" target="_blank" rel="noopener noreferrer"
-                                   class="p-2 text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold shadow-sm transition"
-                                   title="Imprimir / Ver Ticket">
+                                <button type="button"
+                                        class="btn-imprimir-kds inline-flex items-center gap-1.5 rounded-lg text-xs font-bold shadow-sm transition {% if pedido.canal_venta == 'Whatsapp' and not pedido.comanda_impresa_en %}px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white {% else %}p-2 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200{% endif %}"
+                                        data-id="{{ pedido.id }}"
+                                        data-canal="{{ pedido.canal_venta }}"
+                                        data-url-datos="/r/{{ restaurante.slug }}/api/ordenes/{{ pedido.id }}/datos-impresion/"
+                                        data-url-marcar="/r/{{ restaurante.slug }}/ordenes/{{ pedido.id }}/marcar-impresa/"
+                                        data-url-fallback="{% url 'Menu:ticket_orden' pedido.id %}?format=80mm"
+                                        title="Imprimir comanda">
                                     <i data-lucide="printer" class="w-4 h-4"></i>
-                                </a>
+                                    {% if pedido.canal_venta == 'Whatsapp' and not pedido.comanda_impresa_en %}<span>Imprimir comanda</span>{% endif %}
+                                </button>
                                 <button type="button"
                                         class="btn-eliminar-kds p-2 text-rose-600 hover:text-white hover:bg-rose-600 bg-white border border-rose-200 rounded-lg text-xs font-semibold shadow-sm transition"
                                         data-id="{{ pedido.id }}" data-cliente="{{ pedido.cliente }}"
@@ -346,4 +409,28 @@
             </div>
         {% endif %}
     </div>
+
+    <script>
+        (function () {
+            var board = document.getElementById('kds-board');
+            if (!board) return;
+            board.querySelectorAll('.btn-imprimir-kds').forEach(function (btn) {
+                if (btn.getAttribute('data-imprimir-wired') === '1') return;
+                btn.setAttribute('data-imprimir-wired', '1');
+                btn.addEventListener('click', function () {
+                    if (!window.MainchDirectPrint || typeof window.MainchDirectPrint.printOrderFromKds !== 'function') {
+                        window.open(btn.getAttribute('data-url-fallback'), '_blank', 'noopener,noreferrer');
+                        return;
+                    }
+                    window.MainchDirectPrint.printOrderFromKds(
+                        btn.getAttribute('data-id'),
+                        btn.getAttribute('data-url-datos'),
+                        btn.getAttribute('data-url-marcar'),
+                        btn.getAttribute('data-url-fallback'),
+                        btn
+                    );
+                });
+            });
+        })();
+    </script>
 </div>

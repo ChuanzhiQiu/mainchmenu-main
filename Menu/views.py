@@ -41,6 +41,13 @@ from collections import Counter
 from Menu.services.analisis_service import construir_desglose_periodo, desglose_vacio
 from Menu.services.inventory_service import descontar_stock_orden
 from Menu.services.delivery_service import procesar_orden_delivery_externa
+from Menu.services.whatsapp_order_service import (
+    WhatsAppOrderError,
+    autenticar_solicitud_whatsapp,
+    procesar_orden_whatsapp,
+    serializar_respuesta_orden,
+)
+from Menu.tenant_context import get_current_tenant, reset_current_tenant, set_current_tenant
 from Menu.services.pricing_service import (
     etiqueta_promocion,
     resolver_precio_y_promo_item,
@@ -53,7 +60,8 @@ from Menu.module_gates import module_required
 from src.ai_forecast.config import detectar_configuracion_ia
 
 from django.contrib.auth import authenticate, login, logout
-from django.views.decorators.http import require_GET
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_POST
 from Menu.terminal_auth import terminal_active_required
 from functools import wraps
 from django.db.models.functions import ExtractHour
@@ -516,6 +524,7 @@ def inicio(request):
         'monto_total', 'mesa_id', 'cliente', 'hora',
         'editada', 'veces_editada', 'ultima_edicion',
         'detalles_entrega', 'tiene_pagos',
+        'comanda_impresa_en', 'order_id_externo', 'telefono_cliente',
     ):
         firma.update(repr(fila).encode('utf-8'))
     kds_sig = firma.hexdigest()
@@ -1104,10 +1113,12 @@ def crear_orden(request):
                     messages.error(request, msg)
                     return redirect("Menu:crear_orden")
 
+                notas_item = str(it.get("notas") or "").strip()[:255]
+
                 if tipo == "plato":
-                    items_to_create.append(("plato", obj_id, cantidad, "items"))
+                    items_to_create.append(("plato", obj_id, cantidad, "items", notas_item))
                 elif tipo == "menu":
-                    items_to_create.append(("menu", obj_id, cantidad, "items"))
+                    items_to_create.append(("menu", obj_id, cantidad, "items", notas_item))
                 else:
                     msg = f"Tipo de ítem no válido: '{tipo}'."
                     if is_json or is_ajax:
@@ -1140,7 +1151,11 @@ def crear_orden(request):
                                 return JsonResponse({"success": False, "message": "Plato no encontrado."}, status=400)
                             messages.error(request, "Plato no encontrado.")
                             return redirect("Menu:crear_orden")
-                        items_to_create.append(("plato", plato_id_int, cant, "platos"))
+                        notas_plato = (
+                            str(info.get("notas") or "").strip()[:255]
+                            if isinstance(info, dict) else ""
+                        )
+                        items_to_create.append(("plato", plato_id_int, cant, "platos", notas_plato))
             except Exception as e:
                 logger.warning(f"Error parseando platos legacy: {e}")
 
@@ -1169,7 +1184,11 @@ def crear_orden(request):
                                 return JsonResponse({"success": False, "message": "Menú no encontrado."}, status=400)
                             messages.error(request, "Menú no encontrado.")
                             return redirect("Menu:crear_orden")
-                        items_to_create.append(("menu", menu_id_int, cant, "menus"))
+                        notas_menu = (
+                            str(info.get("notas") or "").strip()[:255]
+                            if isinstance(info, dict) else ""
+                        )
+                        items_to_create.append(("menu", menu_id_int, cant, "menus", notas_menu))
             except Exception as e:
                 logger.warning(f"Error parseando menus legacy: {e}")
 
@@ -1181,8 +1200,8 @@ def crear_orden(request):
             return redirect("Menu:crear_orden")
 
         # 5. Resolución en bloque de platos, menús y price tiers (evita N+1).
-        plato_ids_solicitados = {oid for tipo, oid, _, _ in items_to_create if tipo == "plato"}
-        menu_ids_solicitados = {oid for tipo, oid, _, _ in items_to_create if tipo == "menu"}
+        plato_ids_solicitados = {oid for tipo, oid, _, _, _ in items_to_create if tipo == "plato"}
+        menu_ids_solicitados = {oid for tipo, oid, _, _, _ in items_to_create if tipo == "menu"}
 
         platos_map = {
             p.id: p
@@ -1221,7 +1240,7 @@ def crear_orden(request):
             return f"Menú con ID {obj_id} no existe."
 
         items_resueltos = []
-        for tipo, obj_id, cant, origen in items_to_create:
+        for tipo, obj_id, cant, origen, notas_item in items_to_create:
             if tipo == "plato":
                 plato = platos_map.get(obj_id)
                 if plato is None:
@@ -1233,7 +1252,7 @@ def crear_orden(request):
                 res = resolver_precio_y_promo_item(
                     plato.valor, cant, precios_canal_plato_map.get(obj_id)
                 )
-                items_resueltos.append(("plato", plato, cant, res))
+                items_resueltos.append(("plato", plato, cant, res, notas_item))
             else:
                 menu = menus_map.get(obj_id)
                 if menu is None:
@@ -1245,14 +1264,14 @@ def crear_orden(request):
                 res = resolver_precio_y_promo_item(
                     menu.precio_menus, cant, precios_canal_menu_map.get(obj_id)
                 )
-                items_resueltos.append(("menu", menu, cant, res))
+                items_resueltos.append(("menu", menu, cant, res, notas_item))
 
         # 5-bis. Totales con aritmética Decimal (precio de canal + promos + descuento manual).
         subtotal_bruto = sum(
-            (res["subtotal_bruto"] for _, _, _, res in items_resueltos), Decimal('0.00')
+            (res["subtotal_bruto"] for _, _, _, res, _notas in items_resueltos), Decimal('0.00')
         )
         descuento_promos = sum(
-            (res["descuento_promocion"] for _, _, _, res in items_resueltos), Decimal('0.00')
+            (res["descuento_promocion"] for _, _, _, res, _notas in items_resueltos), Decimal('0.00')
         )
         # Descuento manual del cajero y descuento automático de promociones se
         # persisten en campos separados para no perder la promoción al cobrar.
@@ -1344,8 +1363,9 @@ def crear_orden(request):
                         menu=obj if tipo == "menu" else None,
                         cantidad=cant,
                         precio_unitario=res["precio_unitario"],
+                        notas=notas_item,
                     )
-                    for tipo, obj, cant, res in items_resueltos
+                    for tipo, obj, cant, res, notas_item in items_resueltos
                 ]
                 OrdenItem.objects.bulk_create(orden_items)
 
@@ -1415,6 +1435,7 @@ def _orden_editando_json(orden):
                 "nombre": item.plato.nombre if item.plato else "",
                 "cantidad": item.cantidad,
                 "precio_unitario": str(item.precio_unitario),
+                "notas": item.notas or "",
                 "agotado": bool(item.plato.agotado) if item.plato else False,
             })
         elif item.menu_id:
@@ -1424,6 +1445,7 @@ def _orden_editando_json(orden):
                 "nombre": item.menu.nombre if item.menu else "",
                 "cantidad": item.cantidad,
                 "precio_unitario": str(item.precio_unitario),
+                "notas": item.notas or "",
                 "agotado": bool(item.menu.agotado) if item.menu else False,
             })
 
@@ -1898,6 +1920,61 @@ def guardar_price_tier_menu(request, menu_id):
         "message": f"Price tier para {canal} guardado exitosamente.",
         "etiqueta_promocion": etiqueta_promocion(tipo_promocion, valor_promocion),
     })
+
+
+# -------------------- API WHATSAPP (CHATBOT_MAINCH_V1) --------------------
+
+@csrf_exempt
+@require_POST
+def whatsapp_orders_api(request):
+    """
+    Ingesta fail-closed de órdenes del bot de WhatsApp.
+
+    `POST /api/integrations/whatsapp/orders/`
+
+    - Autenticación por headers `X-Mainch-Key-Id`, `X-Mainch-Timestamp` y
+      `X-Mainch-Signature` (HMAC-SHA256 del cuerpo crudo, ventana ±300s).
+    - El tenant sale EXCLUSIVAMENTE de la `IntegracionWhatsApp` (nunca de
+      `restaurante_id` en payload/query, nunca de un tenant por defecto).
+    - `201` orden creada, `200` reintento idempotente, `400` payload inválido,
+      `401` no autorizado, `409` productos agotados/inactivos.
+    """
+    try:
+        restaurante, _integracion = autenticar_solicitud_whatsapp(request)
+    except WhatsAppOrderError as exc:
+        logger.warning('WhatsApp orders API rechazada: %s', exc.code)
+        return JsonResponse(
+            {'ok': False, 'code': exc.code, 'error': exc.message},
+            status=exc.status_code,
+        )
+
+    body = request.body or b''
+    try:
+        payload = json.loads(body.decode('utf-8')) if body else {}
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse(
+            {'ok': False, 'code': 'invalid_payload', 'error': 'JSON malformado.'},
+            status=400,
+        )
+
+    token = None
+    try:
+        token = set_current_tenant(restaurante)
+        orden, repetido, bot_total_mismatch = procesar_orden_whatsapp(
+            restaurante=restaurante, payload=payload
+        )
+    except WhatsAppOrderError as exc:
+        body_error = {'ok': False, 'code': exc.code, 'error': exc.message}
+        body_error.update(exc.extra or {})
+        return JsonResponse(body_error, status=exc.status_code)
+    finally:
+        if token is not None:
+            reset_current_tenant(token)
+
+    return JsonResponse(
+        serializar_respuesta_orden(orden, repetido, bot_total_mismatch),
+        status=200 if repetido else 201,
+    )
 
 
 # -------------------- API WEBHOOKS DELIVERY (UBER EATS / PEDIDOS YA) --------------------
@@ -3282,6 +3359,7 @@ def ticket_orden(request, id):
                 'nombre': item.plato.nombre,
                 'precio_unitario': item.plato.valor,
                 'subtotal': item.subtotal,
+                'notas': item.notas or '',
                 'detalles': []
             })
         elif item.menu:
@@ -3291,6 +3369,7 @@ def ticket_orden(request, id):
                 'nombre': f"[COMBO] {item.menu.nombre}",
                 'precio_unitario': item.menu.precio_menus,
                 'subtotal': item.subtotal,
+                'notas': item.notas or '',
                 'detalles': [p.nombre for p in item.menu.platos.all()]
             })
         else:
@@ -3300,6 +3379,7 @@ def ticket_orden(request, id):
                 'nombre': 'Item no especificado',
                 'precio_unitario': 0,
                 'subtotal': item.subtotal,
+                'notas': item.notas or '',
                 'detalles': []
             })
 
@@ -4918,6 +4998,7 @@ def api_ticket_datos_impresion(request, orden_id, slug=None):
             "cantidad": item.cantidad,
             "precio": precio,
             "subtotal": float(item.subtotal),
+            "notas": item.notas or "",
         })
 
     from django.utils import timezone
@@ -4960,8 +5041,70 @@ def api_ticket_datos_impresion(request, orden_id, slug=None):
             "cambios_detalle": orden.ultimo_cambio_resumen or [],
             "detalles_entrega": orden.detalles_entrega or "",
             "descuento_promocion": float(orden.descuento_promocion or 0),
+            "canal_venta": orden.canal_venta,
+            "order_id_externo": orden.order_id_externo or "",
+            "telefono_cliente": orden.telefono_cliente or "",
+            "comanda_impresa_en": (
+                orden.comanda_impresa_en.isoformat() if orden.comanda_impresa_en else None
+            ),
         },
         "columnas": columnas,
         "ancho": ancho
     })
 
+
+# ------------------ IMPRESIÓN DIRECTA KDS WHATSAPP (Tarea 4) ------------------
+
+@restaurante_session_required
+def marcar_comanda_impresa(request, orden_id, slug=None):
+    """
+    Marca una comanda como impresa (idempotente). El tenant se resuelve
+    exclusivamente desde la sesión / middleware; jamás desde el payload.
+    """
+    if request.method != "POST":
+        return JsonResponse({"ok": False, "error": "Método no permitido."}, status=405)
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+    orden = get_object_or_404(
+        Orden.all_objects.filter(restaurante=restaurante),
+        id=orden_id,
+    )
+
+    if orden.comanda_impresa_en is None:
+        orden.comanda_impresa_en = timezone.now()
+        orden.save(update_fields=['comanda_impresa_en'])
+
+    return JsonResponse({
+        "ok": True,
+        "orden_id": orden.id,
+        "comanda_impresa_en": orden.comanda_impresa_en.isoformat(),
+    })
+
+
+@restaurante_session_required
+def api_whatsapp_pendientes_impresion(request, slug=None):
+    """
+    Lista las órdenes WhatsApp ``En curso`` del tenant activo cuya comanda aún
+    no ha sido impresa. Alimenta el badge global del navbar y la alerta sonora.
+    """
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+    qs = Orden.all_objects.filter(
+        restaurante=restaurante,
+        estado=Orden.ESTADO_EN_CURSO,
+        canal_venta=Orden.CANAL_WHATSAPP,
+        comanda_impresa_en__isnull=True,
+    ).order_by('-fecha', '-hora', '-id')
+
+    total_count = qs.count()
+    ordenes = []
+    for o in qs[:10]:
+        ordenes.append({
+            'id': o.id,
+            'order_id_externo': o.order_id_externo or '',
+            'cliente': o.cliente or 'Cliente WhatsApp',
+            'telefono_cliente': o.telefono_cliente or '',
+            'monto_total': f'{o.monto_total:.2f}',
+            'creado_en': o.fecha.isoformat() if o.fecha else None,
+        })
+
+    return JsonResponse({'count': total_count, 'ordenes': ordenes})

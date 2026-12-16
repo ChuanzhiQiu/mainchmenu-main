@@ -5,6 +5,8 @@ Sanitiza un entorno de PRUEBAS (staging/local) para que las credenciales reales
 de producción nunca viajen en una copia de la base de datos:
 
 - Limpia `credenciales_cifradas` y desactiva `IntegracionUberEats`.
+- Limpia `credenciales_cifradas`, desactiva y rota `key_id` de
+  `IntegracionWhatsApp`.
 - Limpia `credenciales_cifradas` y desactiva `permite_delivery` en
   `ConfiguracionRestaurante` (API keys de PedidosYa / Rappi / webhooks).
 - Rota `Restaurante.api_key_delivery` a una clave aleatoria nueva por tenant.
@@ -17,6 +19,7 @@ Guardrails:
 """
 from __future__ import annotations
 
+import secrets
 import uuid
 from typing import Dict
 
@@ -27,6 +30,7 @@ from django.db import transaction
 from Menu.models import (
     ConfiguracionRestaurante,
     IntegracionUberEats,
+    IntegracionWhatsApp,
     Restaurante,
 )
 
@@ -86,6 +90,7 @@ class Command(BaseCommand):
         return {
             "restaurantes": Restaurante.objects.count(),
             "integraciones_uber": IntegracionUberEats.all_objects.count(),
+            "integraciones_whatsapp": IntegracionWhatsApp.all_objects.count(),
             "configuraciones": ConfiguracionRestaurante.all_objects.count(),
         }
 
@@ -95,6 +100,14 @@ class Command(BaseCommand):
             activa=False,
             ultimo_error="",
         )
+        IntegracionWhatsApp.all_objects.update(
+            credenciales_cifradas="",
+            activo=False,
+        )
+        for integracion in IntegracionWhatsApp.all_objects.only("id"):
+            integracion.key_id = f"wa_{secrets.token_hex(16)}"
+            integracion.save(update_fields=["key_id"])
+
         ConfiguracionRestaurante.all_objects.update(
             credenciales_cifradas="",
             permite_delivery=False,
@@ -108,6 +121,7 @@ class Command(BaseCommand):
         for label, key in (
             ("Restaurantes (API keys rotadas)", "restaurantes"),
             ("Integraciones Uber Eats", "integraciones_uber"),
+            ("Integraciones WhatsApp (key_id rotado)", "integraciones_whatsapp"),
             ("Configuraciones de restaurante", "configuraciones"),
         ):
             self.stdout.write(f"  - {label}: {counts[key]} {verb}")

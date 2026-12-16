@@ -361,6 +361,87 @@ test("openDrawer explicito false: sin pulso ESC p, conservando el corte", () => 
     assert.ok(indiceDe(bytes, CUT) !== -1, "El corte de papel debe mantenerse");
 });
 
+/* ------------------- Tarea 4: notas en negrita + WhatsApp ----------------- */
+
+const BOLD_ON = [0x1B, 0x45, 0x01];
+const BOLD_OFF = [0x1B, 0x45, 0x00];
+
+function textoDe(bytes) { return Buffer.from(bytes).toString("latin1"); }
+
+test("item.notas se emite en NEGRITA (ESC E 1 ... ESC E 0) bajo el item", () => {
+    const { servicio } = crearEntorno({});
+    const datos = Object.assign({}, ORDEN, {
+        items: [
+            { cantidad: 1, nombre: "Bao zi", subtotal: 2500, notas: "sin cebolla" },
+            { cantidad: 2, nombre: "Te helado", subtotal: 2400, notas: "   " },
+        ],
+    });
+
+    const bytes = bytesDe(servicio.buildEscPosFromData(datos));
+    const texto = textoDe(bytes);
+
+    const posItem = texto.indexOf("1x Bao zi");
+    const posNota = texto.indexOf("* sin cebolla");
+    assert.ok(posItem !== -1, "Falta la linea del item");
+    assert.ok(posNota !== -1, "Falta la nota del item en el ticket");
+    assert.ok(posNota > posItem, "La nota debe ir debajo del item");
+
+    // Localizar el BOLD_ON inmediatamente anterior a la nota y el BOLD_OFF posterior.
+    let boldOnAntes = -1;
+    for (let i = posNota; i >= 0; i--) {
+        if (bytes[i] === 0x1B && bytes[i + 1] === 0x45 && bytes[i + 2] === 0x01) { boldOnAntes = i; break; }
+    }
+    assert.ok(boldOnAntes !== -1 && boldOnAntes < posNota, "La nota debe abrirse con ESC E 1");
+    const boldOffDespues = indiceDe(bytes.slice(posNota), BOLD_OFF);
+    assert.ok(boldOffDespues !== -1, "La nota debe cerrarse con ESC E 0");
+
+    // Nota vacia / solo espacios: no genera linea de nota.
+    assert.strictEqual(texto.indexOf("*   \n"), -1, "Nota en blanco no debe imprimirse");
+});
+
+test("WhatsApp: imprime cabecera negrita con FOLIO externo y telefono", () => {
+    const { servicio } = crearEntorno({});
+    const datos = Object.assign({}, ORDEN, {
+        canal_venta: "Whatsapp",
+        order_id_externo: "ORD-261216-A1B2",
+        telefono_cliente: "+56912345678",
+    });
+
+    const bytes = bytesDe(servicio.buildEscPosFromData(datos));
+    const texto = textoDe(bytes);
+
+    assert.ok(texto.indexOf("WHATSAPP") !== -1, "Falta la cabecera WHATSAPP");
+    assert.ok(texto.indexOf("ORD-261216-A1B2") !== -1, "Falta el folio externo");
+    assert.ok(texto.indexOf("+56912345678") !== -1, "Falta el telefono");
+
+    const posCabecera = texto.indexOf("WHATSAPP");
+    let boldOn = -1;
+    for (let i = posCabecera; i >= 0; i--) {
+        if (bytes[i] === 0x1B && bytes[i + 1] === 0x45 && bytes[i + 2] === 0x01) { boldOn = i; break; }
+    }
+    assert.ok(boldOn !== -1 && boldOn < posCabecera, "La cabecera WhatsApp debe ir en negrita");
+});
+
+test("KDS WhatsApp con { openDrawer: false }: CERO bytes ESC p aunque la gaveta este activa", () => {
+    // localStorage con gaveta habilitada (default): el override debe prevalecer.
+    const { servicio } = crearEntorno({ mainch_abrir_gaveta: "1", mainch_gaveta_pin: "ambos" });
+    const datos = Object.assign({}, ORDEN, {
+        canal_venta: "Whatsapp",
+        order_id_externo: "ORD-261216-A1B2",
+        telefono_cliente: "+56912345678",
+        items: [{ cantidad: 1, nombre: "Bao zi", subtotal: 2500, notas: "extra palta" }],
+    });
+
+    const bytes = bytesDe(servicio.buildEscPosFromData(datos, { openDrawer: false }));
+
+    for (let i = 0; i < bytes.length - 1; i++) {
+        assert.ok(!(bytes[i] === 0x1B && bytes[i + 1] === 0x70), "ESC p presente en comanda KDS");
+    }
+    assert.strictEqual(indiceDe(bytes, PIN2), -1);
+    assert.strictEqual(indiceDe(bytes, PIN5), -1);
+    assert.ok(indiceDe(bytes, CUT) !== -1, "El corte debe mantenerse");
+});
+
 /* ------------------------------------------------------------------- runner */
 
 (async () => {
