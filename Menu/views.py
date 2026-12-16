@@ -1112,10 +1112,12 @@ def crear_orden(request):
                     messages.error(request, msg)
                     return redirect("Menu:crear_orden")
 
+                notas_item = str(it.get("notas") or "").strip()[:255]
+
                 if tipo == "plato":
-                    items_to_create.append(("plato", obj_id, cantidad, "items"))
+                    items_to_create.append(("plato", obj_id, cantidad, "items", notas_item))
                 elif tipo == "menu":
-                    items_to_create.append(("menu", obj_id, cantidad, "items"))
+                    items_to_create.append(("menu", obj_id, cantidad, "items", notas_item))
                 else:
                     msg = f"Tipo de ítem no válido: '{tipo}'."
                     if is_json or is_ajax:
@@ -1148,7 +1150,11 @@ def crear_orden(request):
                                 return JsonResponse({"success": False, "message": "Plato no encontrado."}, status=400)
                             messages.error(request, "Plato no encontrado.")
                             return redirect("Menu:crear_orden")
-                        items_to_create.append(("plato", plato_id_int, cant, "platos"))
+                        notas_plato = (
+                            str(info.get("notas") or "").strip()[:255]
+                            if isinstance(info, dict) else ""
+                        )
+                        items_to_create.append(("plato", plato_id_int, cant, "platos", notas_plato))
             except Exception as e:
                 logger.warning(f"Error parseando platos legacy: {e}")
 
@@ -1177,7 +1183,11 @@ def crear_orden(request):
                                 return JsonResponse({"success": False, "message": "Menú no encontrado."}, status=400)
                             messages.error(request, "Menú no encontrado.")
                             return redirect("Menu:crear_orden")
-                        items_to_create.append(("menu", menu_id_int, cant, "menus"))
+                        notas_menu = (
+                            str(info.get("notas") or "").strip()[:255]
+                            if isinstance(info, dict) else ""
+                        )
+                        items_to_create.append(("menu", menu_id_int, cant, "menus", notas_menu))
             except Exception as e:
                 logger.warning(f"Error parseando menus legacy: {e}")
 
@@ -1189,8 +1199,8 @@ def crear_orden(request):
             return redirect("Menu:crear_orden")
 
         # 5. Resolución en bloque de platos, menús y price tiers (evita N+1).
-        plato_ids_solicitados = {oid for tipo, oid, _, _ in items_to_create if tipo == "plato"}
-        menu_ids_solicitados = {oid for tipo, oid, _, _ in items_to_create if tipo == "menu"}
+        plato_ids_solicitados = {oid for tipo, oid, _, _, _ in items_to_create if tipo == "plato"}
+        menu_ids_solicitados = {oid for tipo, oid, _, _, _ in items_to_create if tipo == "menu"}
 
         platos_map = {
             p.id: p
@@ -1229,7 +1239,7 @@ def crear_orden(request):
             return f"Menú con ID {obj_id} no existe."
 
         items_resueltos = []
-        for tipo, obj_id, cant, origen in items_to_create:
+        for tipo, obj_id, cant, origen, notas_item in items_to_create:
             if tipo == "plato":
                 plato = platos_map.get(obj_id)
                 if plato is None:
@@ -1241,7 +1251,7 @@ def crear_orden(request):
                 res = resolver_precio_y_promo_item(
                     plato.valor, cant, precios_canal_plato_map.get(obj_id)
                 )
-                items_resueltos.append(("plato", plato, cant, res))
+                items_resueltos.append(("plato", plato, cant, res, notas_item))
             else:
                 menu = menus_map.get(obj_id)
                 if menu is None:
@@ -1253,14 +1263,14 @@ def crear_orden(request):
                 res = resolver_precio_y_promo_item(
                     menu.precio_menus, cant, precios_canal_menu_map.get(obj_id)
                 )
-                items_resueltos.append(("menu", menu, cant, res))
+                items_resueltos.append(("menu", menu, cant, res, notas_item))
 
         # 5-bis. Totales con aritmética Decimal (precio de canal + promos + descuento manual).
         subtotal_bruto = sum(
-            (res["subtotal_bruto"] for _, _, _, res in items_resueltos), Decimal('0.00')
+            (res["subtotal_bruto"] for _, _, _, res, _notas in items_resueltos), Decimal('0.00')
         )
         descuento_promos = sum(
-            (res["descuento_promocion"] for _, _, _, res in items_resueltos), Decimal('0.00')
+            (res["descuento_promocion"] for _, _, _, res, _notas in items_resueltos), Decimal('0.00')
         )
         # Descuento manual del cajero y descuento automático de promociones se
         # persisten en campos separados para no perder la promoción al cobrar.
@@ -1352,8 +1362,9 @@ def crear_orden(request):
                         menu=obj if tipo == "menu" else None,
                         cantidad=cant,
                         precio_unitario=res["precio_unitario"],
+                        notas=notas_item,
                     )
-                    for tipo, obj, cant, res in items_resueltos
+                    for tipo, obj, cant, res, notas_item in items_resueltos
                 ]
                 OrdenItem.objects.bulk_create(orden_items)
 
@@ -1423,6 +1434,7 @@ def _orden_editando_json(orden):
                 "nombre": item.plato.nombre if item.plato else "",
                 "cantidad": item.cantidad,
                 "precio_unitario": str(item.precio_unitario),
+                "notas": item.notas or "",
                 "agotado": bool(item.plato.agotado) if item.plato else False,
             })
         elif item.menu_id:
@@ -1432,6 +1444,7 @@ def _orden_editando_json(orden):
                 "nombre": item.menu.nombre if item.menu else "",
                 "cantidad": item.cantidad,
                 "precio_unitario": str(item.precio_unitario),
+                "notas": item.notas or "",
                 "agotado": bool(item.menu.agotado) if item.menu else False,
             })
 
@@ -4981,6 +4994,7 @@ def api_ticket_datos_impresion(request, orden_id, slug=None):
             "cantidad": item.cantidad,
             "precio": precio,
             "subtotal": float(item.subtotal),
+            "notas": item.notas or "",
         })
 
     from django.utils import timezone
@@ -5023,6 +5037,12 @@ def api_ticket_datos_impresion(request, orden_id, slug=None):
             "cambios_detalle": orden.ultimo_cambio_resumen or [],
             "detalles_entrega": orden.detalles_entrega or "",
             "descuento_promocion": float(orden.descuento_promocion or 0),
+            "canal_venta": orden.canal_venta,
+            "order_id_externo": orden.order_id_externo or "",
+            "telefono_cliente": orden.telefono_cliente or "",
+            "comanda_impresa_en": (
+                orden.comanda_impresa_en.isoformat() if orden.comanda_impresa_en else None
+            ),
         },
         "columnas": columnas,
         "ancho": ancho

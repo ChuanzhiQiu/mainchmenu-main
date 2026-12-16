@@ -504,11 +504,23 @@
     }
 
     document.addEventListener("DOMContentLoaded", () => {
-        // Carrito en memoria: { key: { tipo, id, nombre, valor, cantidad } }
+        // Carrito en memoria: { key: { tipo, id, nombre, valor, cantidad, notas } }
+        // La key incluye las notas: dos líneas del mismo producto con notas distintas
+        // se mantienen como filas separadas (igual que OrdenItem en el backend).
         let cart = {};
 
         // Cantidad original por ítem en la orden editada: tope para productos agotados.
         const CANTIDAD_ORIGINAL_EDICION = {};
+
+        function normalizarNotas(valor) {
+            return String(valor === undefined || valor === null ? "" : valor).trim().slice(0, 255);
+        }
+
+        function claveCarrito(tipo, id, notas) {
+            const notasNorm = normalizarNotas(notas);
+            const base = `${tipo}_${id}`;
+            return notasNorm ? `${base}::${notasNorm}` : base;
+        }
 
         // Datos de la orden precargada (solo en modo edición).
         const ORDEN_EDITANDO = (function () {
@@ -808,7 +820,11 @@
             const nombre = card.dataset.nombre;
             const valor = parseFloat(card.dataset.precio) || 0;
             const valorBase = parseFloat(card.dataset.precioBase) || valor;
-            const key = `${tipo}_${id}`;
+            // Las líneas existentes con notas propias (p. ej. pedidos WhatsApp) no se
+            // mezclan con el producto "pelado": se incrementa la primera línea sin notas
+            // o se agrega una línea nueva sin notas.
+            const baseKey = `${tipo}_${id}`;
+            const key = claveCarrito(tipo, id, "");
 
             if (cart[key]) {
                 if (MODO_EDICION && cart[key].agotado && cart[key].cantidad >= (cart[key].cantidad_original || 0)) {
@@ -820,7 +836,13 @@
                 cart[key].cantidad += 1;
             } else {
                 // Producto agotado: solo puede re-agregarse si la orden original ya lo tenía.
-                const topeOrig = CANTIDAD_ORIGINAL_EDICION[key] || 0;
+                // El tope suma todas las líneas originales del producto (con o sin notas).
+                let topeOrig = 0;
+                Object.keys(CANTIDAD_ORIGINAL_EDICION).forEach(kOrig => {
+                    if (kOrig === baseKey || kOrig.indexOf(baseKey + "::") === 0) {
+                        topeOrig += CANTIDAD_ORIGINAL_EDICION[kOrig];
+                    }
+                });
                 const esAgotado = MODO_EDICION && card.dataset.agotado === "1";
                 if (esAgotado && topeOrig <= 0) {
                     if (window.showToast) {
@@ -841,6 +863,7 @@
                     valor_promocion: info.valor_promocion,
                     etiqueta_promocion: info.etiqueta_promocion,
                     cantidad: 1,
+                    notas: "",
                 };
                 if (esAgotado) {
                     cart[key].agotado = true;
@@ -857,6 +880,32 @@
             const btnInc = e.target.closest(".btn-cart-inc");
             const btnDec = e.target.closest(".btn-cart-dec");
             const btnRemove = e.target.closest(".btn-cart-remove");
+            const btnEditNotas = e.target.closest(".btn-cart-notas");
+
+            if (btnEditNotas) {
+                const keyVieja = btnEditNotas.dataset.key;
+                const itemActual = cart[keyVieja];
+                if (!itemActual) return;
+                const respuesta = typeof window.prompt === "function"
+                    ? window.prompt("Notas para este ítem (ej: sin cebolla):", itemActual.notas || "")
+                    : null;
+                if (respuesta === null) return;
+                const notasNuevas = normalizarNotas(respuesta);
+                if (notasNuevas === (itemActual.notas || "")) return;
+                const keyNueva = claveCarrito(itemActual.tipo, itemActual.id, notasNuevas);
+                if (cart[keyNueva] && keyNueva !== keyVieja) {
+                    // Ya existe una línea idéntica: consolida la cantidad en ella.
+                    cart[keyNueva].cantidad += itemActual.cantidad;
+                    delete cart[keyVieja];
+                } else {
+                    delete cart[keyVieja];
+                    itemActual.notas = notasNuevas;
+                    cart[keyNueva] = itemActual;
+                }
+                renderCart();
+                calcularTotales();
+                return;
+            }
 
             if (btnInc) {
                 const key = btnInc.dataset.key;
@@ -1065,7 +1114,8 @@
             ORDEN_EDITANDO.items.forEach(raw => {
                 const tipo = raw.tipo === "menu" ? "menu" : "plato";
                 const id = String(raw.id);
-                const key = `${tipo}_${id}`;
+                const notas = normalizarNotas(raw.notas);
+                const key = claveCarrito(tipo, id, notas);
                 const fallbackPrecio = Number(raw.precio_unitario) || 0;
 
                 // Tarjeta real del catálogo (puede no existir si el ítem está oculto/agotado).
@@ -1093,6 +1143,7 @@
                     valor_promocion: info.valor_promocion,
                     etiqueta_promocion: info.etiqueta_promocion,
                     cantidad: cantidad,
+                    notas: notas,
                     agotado: Boolean(raw.agotado),
                     cantidad_original: cantidad,
                 };
@@ -1107,13 +1158,20 @@
         // 7. Sincronizar badges y resaltado de tarjetas con el carrito real
         function syncCardBadges() {
             document.querySelectorAll(".item-card").forEach(card => {
-                const key = `${card.dataset.type}_${card.dataset.id}`;
-                const item = cart[key];
+                const baseKey = `${card.dataset.type}_${card.dataset.id}`;
+                // Suma todas las líneas del producto (con y sin notas) para el badge.
+                let cantidadTotal = 0;
+                Object.keys(cart).forEach(k => {
+                    if (k === baseKey || k.indexOf(baseKey + "::") === 0) {
+                        cantidadTotal += cart[k].cantidad;
+                    }
+                });
+                const item = cantidadTotal > 0 ? { cantidad: cantidadTotal } : null;
                 const badge = card.querySelector(".card-qty-badge");
 
                 if (item) {
                     if (badge) {
-                        badge.textContent = item.cantidad;
+                        badge.textContent = cantidadTotal;
                         badge.classList.remove("hidden");
                     }
                     card.classList.add("border-emerald-400", "ring-1", "ring-emerald-400");
@@ -1162,6 +1220,14 @@
 
                 leftDiv.appendChild(tag);
                 leftDiv.appendChild(nameSpan);
+
+                if (item.notas) {
+                    const notasSpan = document.createElement("span");
+                    notasSpan.className = "block font-bold italic text-slate-500 text-[10px] truncate";
+                    notasSpan.textContent = "Nota: " + item.notas;
+                    notasSpan.title = item.notas;
+                    leftDiv.appendChild(notasSpan);
+                }
 
                 if (descuentoPromo > 0) {
                     const promoPill = document.createElement("span");
@@ -1215,6 +1281,14 @@
                     btnInc.setAttribute("aria-label", `No se puede aumentar ${item.nombre}: producto agotado`);
                 }
 
+                const btnNotas = document.createElement("button");
+                btnNotas.type = "button";
+                btnNotas.className = "btn-cart-notas text-slate-400 hover:text-slate-700 p-0.5";
+                btnNotas.dataset.key = key;
+                btnNotas.title = "Editar nota del ítem";
+                btnNotas.setAttribute("aria-label", `Editar nota de ${item.nombre}`);
+                btnNotas.textContent = "N";
+
                 const btnRem = document.createElement("button");
                 btnRem.type = "button";
                 btnRem.className = "btn-cart-remove text-rose-500 hover:text-rose-700 p-0.5 ml-0.5";
@@ -1225,6 +1299,7 @@
                 controlsDiv.appendChild(btnDec);
                 controlsDiv.appendChild(qtySpan);
                 controlsDiv.appendChild(btnInc);
+                controlsDiv.appendChild(btnNotas);
                 controlsDiv.appendChild(btnRem);
 
                 li.appendChild(leftDiv);
@@ -1339,6 +1414,7 @@
                 tipo: it.tipo,
                 id: parseInt(it.id),
                 cantidad: it.cantidad,
+                notas: normalizarNotas(it.notas),
             }));
 
             const mesaId = (MODULO_SALONES_MESAS && selectMesa) ? (selectMesa.value || "") : "";
