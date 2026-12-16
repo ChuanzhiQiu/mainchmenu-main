@@ -41,6 +41,13 @@ from collections import Counter
 from Menu.services.analisis_service import construir_desglose_periodo, desglose_vacio
 from Menu.services.inventory_service import descontar_stock_orden
 from Menu.services.delivery_service import procesar_orden_delivery_externa
+from Menu.services.whatsapp_order_service import (
+    WhatsAppOrderError,
+    autenticar_solicitud_whatsapp,
+    procesar_orden_whatsapp,
+    serializar_respuesta_orden,
+)
+from Menu.tenant_context import get_current_tenant, reset_current_tenant, set_current_tenant
 from Menu.services.pricing_service import (
     etiqueta_promocion,
     resolver_precio_y_promo_item,
@@ -53,7 +60,8 @@ from Menu.module_gates import module_required
 from src.ai_forecast.config import detectar_configuracion_ia
 
 from django.contrib.auth import authenticate, login, logout
-from django.views.decorators.http import require_GET
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_POST
 from Menu.terminal_auth import terminal_active_required
 from functools import wraps
 from django.db.models.functions import ExtractHour
@@ -1898,6 +1906,61 @@ def guardar_price_tier_menu(request, menu_id):
         "message": f"Price tier para {canal} guardado exitosamente.",
         "etiqueta_promocion": etiqueta_promocion(tipo_promocion, valor_promocion),
     })
+
+
+# -------------------- API WHATSAPP (CHATBOT_MAINCH_V1) --------------------
+
+@csrf_exempt
+@require_POST
+def whatsapp_orders_api(request):
+    """
+    Ingesta fail-closed de órdenes del bot de WhatsApp.
+
+    `POST /api/integrations/whatsapp/orders/`
+
+    - Autenticación por headers `X-Mainch-Key-Id`, `X-Mainch-Timestamp` y
+      `X-Mainch-Signature` (HMAC-SHA256 del cuerpo crudo, ventana ±300s).
+    - El tenant sale EXCLUSIVAMENTE de la `IntegracionWhatsApp` (nunca de
+      `restaurante_id` en payload/query, nunca de un tenant por defecto).
+    - `201` orden creada, `200` reintento idempotente, `400` payload inválido,
+      `401` no autorizado, `409` productos agotados/inactivos.
+    """
+    try:
+        restaurante, _integracion = autenticar_solicitud_whatsapp(request)
+    except WhatsAppOrderError as exc:
+        logger.warning('WhatsApp orders API rechazada: %s', exc.code)
+        return JsonResponse(
+            {'ok': False, 'code': exc.code, 'error': exc.message},
+            status=exc.status_code,
+        )
+
+    body = request.body or b''
+    try:
+        payload = json.loads(body.decode('utf-8')) if body else {}
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse(
+            {'ok': False, 'code': 'invalid_payload', 'error': 'JSON malformado.'},
+            status=400,
+        )
+
+    token = None
+    try:
+        token = set_current_tenant(restaurante)
+        orden, repetido, bot_total_mismatch = procesar_orden_whatsapp(
+            restaurante=restaurante, payload=payload
+        )
+    except WhatsAppOrderError as exc:
+        body_error = {'ok': False, 'code': exc.code, 'error': exc.message}
+        body_error.update(exc.extra or {})
+        return JsonResponse(body_error, status=exc.status_code)
+    finally:
+        if token is not None:
+            reset_current_tenant(token)
+
+    return JsonResponse(
+        serializar_respuesta_orden(orden, repetido, bot_total_mismatch),
+        status=200 if repetido else 201,
+    )
 
 
 # -------------------- API WEBHOOKS DELIVERY (UBER EATS / PEDIDOS YA) --------------------

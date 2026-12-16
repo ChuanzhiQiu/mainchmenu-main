@@ -222,6 +222,9 @@ urlpatterns = [
     path('api/turno/cerrar/', views.api_turno_cerrar, name='api_turno_cerrar'),
     path('api/turno/forzar-cierre/', views.api_turno_forzar_cierre, name='api_turno_forzar_cierre'),
 
+    # 2.5-bis-bis WhatsApp Bot (CHATBOT_MAINCH_V1) fail-closed order ingestion
+    path('api/integrations/whatsapp/orders/', views.whatsapp_orders_api, name='whatsapp_orders_api'),
+
     # 2.5-bis Uber Eats Marketplace REST API (Legacy Fallbacks)
     path('api/uber-eats/config/', views_uber_eats.uber_eats_config_api, name='uber_eats_config'),
     path('api/uber-eats/store/status/', views_uber_eats.uber_eats_store_status_api, name='uber_eats_store_status'),
