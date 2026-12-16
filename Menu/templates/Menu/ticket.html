@@ -200,6 +200,16 @@
                 <span>Canal: <strong>{{ orden.canal_venta }}</strong></span>
                 <span>Estado: {{ orden.estado }}</span>
             </div>
+            {% if orden.order_id_externo %}
+            <div class="meta-line">
+                <span>Folio: <strong>{{ orden.order_id_externo }}</strong></span>
+            </div>
+            {% endif %}
+            {% if orden.telefono_cliente %}
+            <div class="meta-line">
+                <span>Tel: <strong>{{ orden.telefono_cliente }}</strong></span>
+            </div>
+            {% endif %}
             {% if orden.tipo_pago %}
             <div class="meta-line">
                 <span>Pago: <strong>{{ orden.tipo_pago }}</strong></span>
@@ -233,6 +243,11 @@
                     <span>{{ item.cantidad }}x {{ item.nombre }}</span>
                     <span>${{ item.subtotal|intdot }}</span>
                 </div>
+                {% if item.notas %}
+                <div class="item-sub" style="font-weight:700; margin-top:2px;">
+                    <strong>* {{ item.notas }}</strong>
+                </div>
+                {% endif %}
                 {% if item.detalles %}
                 <div class="item-sub">
                     ↳ Incluye: {{ item.detalles|join:", " }}

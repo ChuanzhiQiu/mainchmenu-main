@@ -524,6 +524,7 @@ def inicio(request):
         'monto_total', 'mesa_id', 'cliente', 'hora',
         'editada', 'veces_editada', 'ultima_edicion',
         'detalles_entrega', 'tiene_pagos',
+        'comanda_impresa_en', 'order_id_externo', 'telefono_cliente',
     ):
         firma.update(repr(fila).encode('utf-8'))
     kds_sig = firma.hexdigest()
@@ -3358,6 +3359,7 @@ def ticket_orden(request, id):
                 'nombre': item.plato.nombre,
                 'precio_unitario': item.plato.valor,
                 'subtotal': item.subtotal,
+                'notas': item.notas or '',
                 'detalles': []
             })
         elif item.menu:
@@ -3367,6 +3369,7 @@ def ticket_orden(request, id):
                 'nombre': f"[COMBO] {item.menu.nombre}",
                 'precio_unitario': item.menu.precio_menus,
                 'subtotal': item.subtotal,
+                'notas': item.notas or '',
                 'detalles': [p.nombre for p in item.menu.platos.all()]
             })
         else:
@@ -3376,6 +3379,7 @@ def ticket_orden(request, id):
                 'nombre': 'Item no especificado',
                 'precio_unitario': 0,
                 'subtotal': item.subtotal,
+                'notas': item.notas or '',
                 'detalles': []
             })
 
@@ -5048,3 +5052,59 @@ def api_ticket_datos_impresion(request, orden_id, slug=None):
         "ancho": ancho
     })
 
+
+# ------------------ IMPRESIÓN DIRECTA KDS WHATSAPP (Tarea 4) ------------------
+
+@restaurante_session_required
+def marcar_comanda_impresa(request, orden_id, slug=None):
+    """
+    Marca una comanda como impresa (idempotente). El tenant se resuelve
+    exclusivamente desde la sesión / middleware; jamás desde el payload.
+    """
+    if request.method != "POST":
+        return JsonResponse({"ok": False, "error": "Método no permitido."}, status=405)
+
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+    orden = get_object_or_404(
+        Orden.all_objects.filter(restaurante=restaurante),
+        id=orden_id,
+    )
+
+    if orden.comanda_impresa_en is None:
+        orden.comanda_impresa_en = timezone.now()
+        orden.save(update_fields=['comanda_impresa_en'])
+
+    return JsonResponse({
+        "ok": True,
+        "orden_id": orden.id,
+        "comanda_impresa_en": orden.comanda_impresa_en.isoformat(),
+    })
+
+
+@restaurante_session_required
+def api_whatsapp_pendientes_impresion(request, slug=None):
+    """
+    Lista las órdenes WhatsApp ``En curso`` del tenant activo cuya comanda aún
+    no ha sido impresa. Alimenta el badge global del navbar y la alerta sonora.
+    """
+    restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
+    qs = Orden.all_objects.filter(
+        restaurante=restaurante,
+        estado=Orden.ESTADO_EN_CURSO,
+        canal_venta=Orden.CANAL_WHATSAPP,
+        comanda_impresa_en__isnull=True,
+    ).order_by('-fecha', '-hora', '-id')
+
+    total_count = qs.count()
+    ordenes = []
+    for o in qs[:10]:
+        ordenes.append({
+            'id': o.id,
+            'order_id_externo': o.order_id_externo or '',
+            'cliente': o.cliente or 'Cliente WhatsApp',
+            'telefono_cliente': o.telefono_cliente or '',
+            'monto_total': f'{o.monto_total:.2f}',
+            'creado_en': o.fecha.isoformat() if o.fecha else None,
+        })
+
+    return JsonResponse({'count': total_count, 'ordenes': ordenes})

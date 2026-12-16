@@ -157,6 +157,12 @@
                         <span>Cocina</span>
                     </a>
 
+                    <a id="wsp-badge-nav" href="{{ url_kds }}"
+                       class="hidden px-2.5 py-1 rounded-full text-xs font-black bg-emerald-500 text-slate-950 hover:bg-emerald-400 transition items-center gap-1"
+                       title="Pedidos WhatsApp sin imprimir">
+                        <span id="wsp-badge-nav-text">WSP (0)</span>
+                    </a>
+
                     <a href="{{ url_pos }}" 
                        class="px-2.5 sm:px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-300 hover:text-white hover:bg-slate-800 transition inline-flex items-center gap-1.5"
                        title="Punto de Venta (POS)">
@@ -550,6 +556,21 @@
                 bytes.push(...encode(`${datos.fecha}\n`));
                 bytes.push(...encode("--------------------------------\n"));
 
+                // Pedidos WhatsApp: cabecera destacada (folio externo + telefono)
+                const esWhatsApp = (datos.canal_venta === 'Whatsapp') || Boolean(datos.order_id_externo);
+                if (esWhatsApp) {
+                    bytes.push(ESC, 0x45, 0x01); // Negrita
+                    bytes.push(...encode("WHATSAPP\n"));
+                    if (datos.order_id_externo) {
+                        bytes.push(...encode(`FOLIO: ${datos.order_id_externo}\n`));
+                    }
+                    if (datos.telefono_cliente) {
+                        bytes.push(...encode(`Tel: ${datos.telefono_cliente}\n`));
+                    }
+                    bytes.push(ESC, 0x45, 0x00);
+                    bytes.push(...encode("--------------------------------\n"));
+                }
+
                 // Izquierda: ESC a 0
                 bytes.push(ESC, 0x61, 0x00);
                 if (datos.cliente) bytes.push(...encode(`Cliente: ${datos.cliente}\n`));
@@ -576,6 +597,16 @@
                         const cantNombre = `${item.cantidad}x ${item.nombre}`.padEnd(23).substring(0, 23);
                         const sub = `$${Math.round(item.subtotal || 0).toLocaleString('es-CL')}`.padStart(9);
                         bytes.push(...encode(`${cantNombre}${sub}\n`));
+                        // Notas del item (ej. personalizaciones WhatsApp) en NEGRITA
+                        const nota = String(item.notas || "").trim();
+                        if (nota) {
+                            bytes.push(ESC, 0x45, 0x01);
+                            const lineasNota = nota.match(/.{1,28}/g) || [nota];
+                            for (const lineaNota of lineasNota) {
+                                bytes.push(...encode(`  * ${lineaNota}\n`));
+                            }
+                            bytes.push(ESC, 0x45, 0x00);
+                        }
                     }
                 }
 
@@ -845,8 +876,254 @@
                     console.warn("WebUSB no disponible. Usando iframe silencioso:", err);
                     return await this.printViaSilentIframe(ordenId, formato);
                 }
+            },
+
+            // ---- Impresión 1-click desde el KDS (siempre sin abrir gaveta) ----
+            // `datosUrl` retorna { success, orden: {...} } (filtrado por tenant en backend).
+            // `marcarUrl` se invoca (POST) al imprimir para dejar constancia de la comanda.
+            // `fallbackHtmlUrl` abre el ticket HTML 80mm en nueva pestaña si no hay impresora.
+            async printOrderFromKds(ordenId, datosUrl, marcarUrl, fallbackHtmlUrl, buttonEl) {
+                if (!ordenId || !datosUrl) return false;
+
+                if (buttonEl) buttonEl.disabled = true;
+                const marcarImpresa = async () => {
+                    if (!marcarUrl) return;
+                    try {
+                        const token = (function () {
+                            const m = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+                            return m ? decodeURIComponent(m[1]) : "";
+                        })();
+                        await fetch(marcarUrl, {
+                            method: "POST",
+                            headers: { "X-CSRFToken": token, "Content-Type": "application/json" },
+                            credentials: "same-origin"
+                        });
+                    } catch (e) {
+                        console.warn("No se pudo marcar la comanda como impresa:", e);
+                    }
+                };
+
+                try {
+                    const res = await fetch(datosUrl, { credentials: "same-origin", cache: "no-store" });
+                    if (!res.ok) {
+                        throw new Error(`No se pudieron obtener datos de impresi\u00f3n (HTTP ${res.status}).`);
+                    }
+                    const json = await res.json();
+                    if (!json || !json.success || !json.orden) {
+                        throw new Error("Respuesta inv\u00e1lida de datos de impresi\u00f3n.");
+                    }
+                    const datos = json.orden;
+
+                    // Cascada de motores ESC/POS: Local Agent -> WebUSB -> Web Serial.
+                    // NUNCA abrir la gaveta de dinero en la comanda de cocina.
+                    const opciones = { openDrawer: false };
+                    const modo = (localStorage.getItem("mainch_impresion_modo") || "webusb").toLowerCase();
+                    let impreso = false;
+
+                    if (localStorage.getItem("mainch_local_agent_enabled") !== "0") {
+                        try {
+                            const bytes = this.buildEscPosFromData(datos, opciones);
+                            await this.printRawViaLocalAgent(bytes);
+                            impreso = true;
+                        } catch (e) {
+                            console.warn("KDS: puente local no disponible:", e);
+                        }
+                    }
+
+                    if (!impreso) {
+                        try {
+                            if (modo === "serial") {
+                                await this.printViaWebSerial(ordenId, 9600, opciones);
+                            } else {
+                                await this.printViaWebUSB(ordenId, opciones);
+                            }
+                            impreso = true;
+                        } catch (e) {
+                            console.warn("KDS: impresora navegador no disponible:", e);
+                        }
+                    }
+
+                    if (impreso) {
+                        await marcarImpresa();
+                        if (window.showToast) window.showToast("Comanda impresa", "success", 2500);
+                        document.body.dispatchEvent(new CustomEvent('orderUpdated'));
+                        if (window.MainchWhatsAppBadge && typeof window.MainchWhatsAppBadge.refresh === 'function') {
+                            window.MainchWhatsAppBadge.refresh();
+                        }
+                        return true;
+                    }
+
+                    // Fallback: abrir ticket HTML 80mm en nueva pestaña y marcar impresa.
+                    if (fallbackHtmlUrl) {
+                        window.open(fallbackHtmlUrl, "_blank", "noopener,noreferrer");
+                    }
+                    await marcarImpresa();
+                    if (window.showToast) {
+                        window.showToast("Sin impresora directa: ticket abierto en nueva pestaña.", "warning", 4000);
+                    }
+                    document.body.dispatchEvent(new CustomEvent('orderUpdated'));
+                    if (window.MainchWhatsAppBadge && typeof window.MainchWhatsAppBadge.refresh === 'function') {
+                        window.MainchWhatsAppBadge.refresh();
+                    }
+                    return false;
+                } catch (e) {
+                    console.error("KDS print error:", e);
+                    if (window.showToast) window.showToast(e.message || "No se pudo imprimir la comanda.", "error", 5000);
+                    return false;
+                } finally {
+                    if (buttonEl) buttonEl.disabled = false;
+                }
             }
         };
     </script>
+
+    {% if current_tenant and user.is_authenticated %}
+    <script>
+        // =====================================================================
+        // ALERTA GLOBAL PEDIDOS WHATSAPP SIN IMPRIMIR (badge + popup + chime)
+        // =====================================================================
+        (function () {
+            var SLUG = "{{ current_tenant.slug|escapejs }}";
+            var KDS_URL = "{{ url_kds|escapejs }}";
+            var POLL_URL = "/r/" + SLUG + "/api/whatsapp/pendientes-impresion/";
+            var SEEN_KEY = "mainch_wsp_seen_" + SLUG;
+            var seedDone = false;
+
+            function leerSeen() {
+                try {
+                    var raw = sessionStorage.getItem(SEEN_KEY) || "[]";
+                    var arr = JSON.parse(raw);
+                    return Array.isArray(arr) ? arr : [];
+                } catch (e) {
+                    return [];
+                }
+            }
+
+            function guardarSeen(ids) {
+                try { sessionStorage.setItem(SEEN_KEY, JSON.stringify(ids)); } catch (e) {}
+            }
+
+            // --- Chime discreto (Web Audio API, desbloqueado en el 1er gesto) ---
+            var audioCtx = null;
+            function desbloquearAudio() {
+                try {
+                    if (audioCtx) return;
+                    var AC = window.AudioContext || window.webkitAudioContext;
+                    if (!AC) return;
+                    audioCtx = new AC();
+                    if (audioCtx.state === "suspended") audioCtx.resume();
+                } catch (e) { audioCtx = null; }
+            }
+            document.addEventListener("pointerdown", desbloquearAudio, { once: true });
+            document.addEventListener("keydown", desbloquearAudio, { once: true });
+
+            function playChime() {
+                try {
+                    if (!audioCtx) desbloquearAudio();
+                    if (!audioCtx) return;
+                    if (audioCtx.state === "suspended") audioCtx.resume();
+                    var now = audioCtx.currentTime;
+                    [880, 1174.66].forEach(function (freq, i) {
+                        var osc = audioCtx.createOscillator();
+                        var gain = audioCtx.createGain();
+                        osc.type = "sine";
+                        osc.frequency.value = freq;
+                        var t0 = now + i * 0.14;
+                        gain.gain.setValueAtTime(0.0001, t0);
+                        gain.gain.exponentialRampToValueAtTime(0.06, t0 + 0.02);
+                        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+                        osc.connect(gain);
+                        gain.connect(audioCtx.destination);
+                        osc.start(t0);
+                        osc.stop(t0 + 0.2);
+                    });
+                } catch (e) { /* silencio */ }
+            }
+
+            function setBadge(count) {
+                var badge = document.getElementById("wsp-badge-nav");
+                var txt = document.getElementById("wsp-badge-nav-text");
+                if (!badge || !txt) return;
+                if (count > 0) {
+                    txt.textContent = "WSP (" + count + ")";
+                    badge.classList.remove("hidden");
+                    badge.classList.add("inline-flex");
+                } else {
+                    badge.classList.add("hidden");
+                    badge.classList.remove("inline-flex");
+                }
+            }
+
+            function showPopup(ordenes) {
+                if (!ordenes || !ordenes.length) return;
+                var first = ordenes[0];
+                var popup = document.createElement("a");
+                popup.id = "wsp-popup";
+                popup.href = KDS_URL;
+                popup.className = "fixed top-4 left-4 z-[9999] pointer-events-auto flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold shadow-lg border border-emerald-400 opacity-0 -translate-x-2 transition-all duration-300 no-underline";
+                popup.setAttribute("role", "alert");
+                var icono = document.createElement("i");
+                icono.setAttribute("data-lucide", "message-circle");
+                icono.className = "w-4 h-4";
+                var texto = document.createElement("span");
+                var partes = "Nuevo pedido WhatsApp · " + (first.cliente || "Cliente WhatsApp");
+                if (first.order_id_externo) partes += " " + first.order_id_externo;
+                texto.textContent = partes;
+                popup.appendChild(icono);
+                popup.appendChild(texto);
+                document.body.appendChild(popup);
+                if (window.lucide) lucide.createIcons({ root: popup });
+                requestAnimationFrame(function () {
+                    popup.classList.remove("opacity-0", "-translate-x-2");
+                });
+                setTimeout(function () {
+                    popup.classList.add("opacity-0", "-translate-x-2");
+                    setTimeout(function () { if (popup.parentElement) popup.remove(); }, 320);
+                }, 2500);
+            }
+
+            function refrescar() {
+                fetch(POLL_URL, { credentials: "same-origin", cache: "no-store" })
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (data) {
+                        if (!data) return;
+                        var count = data.count || 0;
+                        var ordenes = data.ordenes || [];
+                        setBadge(count);
+
+                        var ids = ordenes.map(function (o) { return o.id; });
+                        if (!seedDone) {
+                            // Primera carga: sembrar los ids existentes sin disparar alertas viejas.
+                            seedDone = true;
+                            var vistos = leerSeen();
+                            ids.forEach(function (id) {
+                                if (vistos.indexOf(id) === -1) vistos.push(id);
+                            });
+                            guardarSeen(vistos);
+                            return;
+                        }
+
+                        var vistos = leerSeen();
+                        var nuevos = ids.filter(function (id) { return vistos.indexOf(id) === -1; });
+                        if (nuevos.length) {
+                            var nuevasOrdenes = ordenes.filter(function (o) { return nuevos.indexOf(o.id) !== -1; });
+                            showPopup(nuevasOrdenes);
+                            playChime();
+                            nuevos.forEach(function (id) { vistos.push(id); });
+                            guardarSeen(vistos);
+                            document.body.dispatchEvent(new CustomEvent("orderUpdated"));
+                        }
+                    })
+                    .catch(function () { /* sin conexion: reintenta al siguiente ciclo */ });
+            }
+
+            window.MainchWhatsAppBadge = { refresh: refrescar };
+            document.addEventListener("DOMContentLoaded", function () {
+                refrescar();
+                setInterval(refrescar, 6000);
+            });
+        })();
+    </script>
+    {% endif %}
 </body>
 </html>
