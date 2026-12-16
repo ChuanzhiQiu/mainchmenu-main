@@ -261,3 +261,46 @@ class AlertaGlobalWhatsAppTests(_BaseKdsPrint):
         # Polling cada 4s, inmediato si el DOM ya está listo.
         self.assertIn("setInterval(refrescar, 4000)", html)
         self.assertIn('document.readyState === "loading"', html)
+
+
+class KdsPrintSamePageTests(_BaseKdsPrint):
+    """El boton 'Imprimir comanda' del KDS imprime en la misma pagina.
+
+    Regresion: al pulsar el boton se abria una nueva pestana (window.open)
+    sacando al operador del KDS. La cascada debe ser: Puente Local ->
+    WebUSB/Web Serial -> iframe silencioso oculto, siempre sin abrir gaveta.
+    """
+
+    def test_kds_board_no_abre_nueva_pestana(self):
+        orden = self.crear_orden(canal_venta=Orden.CANAL_WHATSAPP)
+        self.agregar_item(orden)
+
+        res = self.client.get(f"/r/{self.tenant.slug}/kds/")
+        html = res.content.decode("utf-8")
+
+        self.assertNotIn("window.open(", html)
+        self.assertNotIn("_blank", html)
+        self.assertIn('class="btn-imprimir-kds', html)
+        self.assertIn('data-url-datos="', html)
+        self.assertIn('data-url-marcar="', html)
+        self.assertIn('data-url-fallback="', html)
+
+    def test_base_html_delega_click_y_no_usa_window_open_en_kds(self):
+        res = self.client.get(f"/r/{self.tenant.slug}/kds/")
+        html = res.content.decode("utf-8")
+
+        # Delegacion global del click sobre las tarjetas HTMX-swapeadas.
+        self.assertIn("closest(\".btn-imprimir-kds\")", html)
+        self.assertIn("ev.preventDefault()", html)
+
+        # El flujo KDS reutiliza el dispatcher unico y el iframe oculto.
+        self.assertIn("await this.printOrderDirectly(ordenId, opciones)", html)
+        self.assertIn("fallbackHtmlUrl: fallbackHtmlUrl || null", html)
+        self.assertIn("openDrawer: false", html)
+        self.assertIn("printViaSilentIframe(ordenId, formato, ticketBaseUrl)", html)
+        self.assertIn("async fetchOrdenData(ordenId, datosUrl = null)", html)
+
+        # Nunca abrir pestana en el flujo de impresion de comanda.
+        self.assertNotIn("window.open(fallbackHtmlUrl", html)
+        self.assertNotIn("ticket abierto en nueva pestaña", html)
+        self.assertNotIn("noopener,noreferrer", html)

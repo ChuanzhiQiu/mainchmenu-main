@@ -427,7 +427,7 @@
             },
 
             async printViaLocalAgent(ordenId, options = {}) {
-                const datos = await this.fetchOrdenData(ordenId);
+                const datos = await this.fetchOrdenData(ordenId, options.datosUrl || null);
                 const bytes = this.buildEscPosFromData(datos, options);
                 await this.printRawViaLocalAgent(bytes);
 
@@ -698,8 +698,9 @@
             },
 
             // Obtiene los datos de impresión de una orden (filtrados por tenant en backend).
-            async fetchOrdenData(ordenId) {
-                const res = await fetch(`/api/ordenes/${ordenId}/datos-impresion/`);
+            async fetchOrdenData(ordenId, datosUrl = null) {
+                const url = datosUrl || `/api/ordenes/${ordenId}/datos-impresion/`;
+                const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
                 if (!res.ok) {
                     throw new Error(`No se pudieron obtener datos de impresión para la orden #${ordenId} (HTTP ${res.status}).`);
                 }
@@ -712,7 +713,7 @@
 
             // ---- Motor 1: WebUSB directo (ESC/POS raw) ----
             async printViaWebUSB(ordenId, options = {}) {
-                const datos = await this.fetchOrdenData(ordenId);
+                const datos = await this.fetchOrdenData(ordenId, options.datosUrl || null);
                 const device = await this.getDevice();
                 if (!device) {
                     const err = new Error("No hay impresora WebUSB emparejada en este navegador.");
@@ -742,7 +743,7 @@
                     throw new Error("Web Serial no está disponible en este navegador. Use Chrome o Edge.");
                 }
 
-                const datos = await this.fetchOrdenData(ordenId);
+                const datos = await this.fetchOrdenData(ordenId, options.datosUrl || null);
                 const ports = await navigator.serial.getPorts();
                 if (!ports.length) {
                     const err = new Error("No hay puerto serial emparejado. Empareje la impresora en Configuraciones.");
@@ -782,11 +783,22 @@
                 return iframe;
             },
 
-            printViaSilentIframe(ordenId, format = '58mm') {
+            printViaSilentIframe(ordenId, format = '58mm', ticketBaseUrl = null) {
                 return new Promise((resolve) => {
                     const iframe = this.getOrCreateIframe();
                     // Cache-buster para forzar recarga si se reimprime la misma orden.
-                    const url = `/pedidos/${ordenId}/ticket/?format=${format}&autoprint=1&_ts=${Date.now()}`;
+                    const ts = Date.now();
+                    let url;
+                    if (ticketBaseUrl) {
+                        const base = String(ticketBaseUrl);
+                        const query = base.indexOf("?") === -1
+                            ? `?format=${format}`
+                            : (base.indexOf("format=") === -1 ? `&format=${format}` : "");
+                        const sep = base.indexOf("?") === -1 ? "?" : "&";
+                        url = `${base}${query}${sep}autoprint=1&_ts=${ts}`;
+                    } else {
+                        url = `/pedidos/${ordenId}/ticket/?format=${format}&autoprint=1&_ts=${ts}`;
+                    }
 
                     iframe.onload = () => {
                         // El ticket trae autoprint=1, pero reforzamos la invocación por si el
@@ -816,6 +828,7 @@
 
                 const modo = (localStorage.getItem("mainch_impresion_modo") || "webusb").toLowerCase();
                 const formato = localStorage.getItem("mainch_ancho_papel") || "58mm";
+                const ticketBaseUrl = options.ticketBaseUrl || options.fallbackHtmlUrl || null;
 
                 const esAccesoDenegado = (err) => {
                     if (!err) return false;
@@ -844,13 +857,13 @@
                         if (window.showToast) {
                             window.showToast(`Web Serial falló (${err.message}). Usando ticket del sistema.`, "warning", 5000);
                         }
-                        return await this.printViaSilentIframe(ordenId, formato);
+                        return await this.printViaSilentIframe(ordenId, formato, ticketBaseUrl);
                     }
                 }
 
                 // Modo explícito: Impresora del sistema / iframe silencioso
                 if (modo === "spooler" || modo === "iframe") {
-                    return await this.printViaSilentIframe(ordenId, formato);
+                    return await this.printViaSilentIframe(ordenId, formato, ticketBaseUrl);
                 }
 
                 // Modo por defecto: WebUSB con fallback automático
@@ -870,20 +883,21 @@
                         if (window.showToast) {
                             window.showToast("Impresión silenciosa por ticket del sistema (iframe).", "warning", 5000);
                         }
-                        return await this.printViaSilentIframe(ordenId, formato);
+                        return await this.printViaSilentIframe(ordenId, formato, ticketBaseUrl);
                     }
 
                     console.warn("WebUSB no disponible. Usando iframe silencioso:", err);
-                    return await this.printViaSilentIframe(ordenId, formato);
+                    return await this.printViaSilentIframe(ordenId, formato, ticketBaseUrl);
                 }
             },
 
             // ---- Impresión 1-click desde el KDS (siempre sin abrir gaveta) ----
             // `datosUrl` retorna { success, orden: {...} } (filtrado por tenant en backend).
             // `marcarUrl` se invoca (POST) al imprimir para dejar constancia de la comanda.
-            // `fallbackHtmlUrl` abre el ticket HTML 80mm en nueva pestaña si no hay impresora.
+            // `fallbackHtmlUrl` se imprime en un iframe oculto de la misma pagina
+            // (NUNCA se abre una nueva pestana ni se sale del KDS).
             async printOrderFromKds(ordenId, datosUrl, marcarUrl, fallbackHtmlUrl, buttonEl) {
-                if (!ordenId || !datosUrl) return false;
+                if (!ordenId) return false;
 
                 if (buttonEl) buttonEl.disabled = true;
                 const marcarImpresa = async () => {
@@ -902,70 +916,34 @@
                         console.warn("No se pudo marcar la comanda como impresa:", e);
                     }
                 };
-
-                try {
-                    const res = await fetch(datosUrl, { credentials: "same-origin", cache: "no-store" });
-                    if (!res.ok) {
-                        throw new Error(`No se pudieron obtener datos de impresi\u00f3n (HTTP ${res.status}).`);
-                    }
-                    const json = await res.json();
-                    if (!json || !json.success || !json.orden) {
-                        throw new Error("Respuesta inv\u00e1lida de datos de impresi\u00f3n.");
-                    }
-                    const datos = json.orden;
-
-                    // Cascada de motores ESC/POS: Local Agent -> WebUSB -> Web Serial.
-                    // NUNCA abrir la gaveta de dinero en la comanda de cocina.
-                    const opciones = { openDrawer: false };
-                    const modo = (localStorage.getItem("mainch_impresion_modo") || "webusb").toLowerCase();
-                    let impreso = false;
-
-                    if (localStorage.getItem("mainch_local_agent_enabled") !== "0") {
-                        try {
-                            const bytes = this.buildEscPosFromData(datos, opciones);
-                            await this.printRawViaLocalAgent(bytes);
-                            impreso = true;
-                        } catch (e) {
-                            console.warn("KDS: puente local no disponible:", e);
-                        }
-                    }
-
-                    if (!impreso) {
-                        try {
-                            if (modo === "serial") {
-                                await this.printViaWebSerial(ordenId, 9600, opciones);
-                            } else {
-                                await this.printViaWebUSB(ordenId, opciones);
-                            }
-                            impreso = true;
-                        } catch (e) {
-                            console.warn("KDS: impresora navegador no disponible:", e);
-                        }
-                    }
-
-                    if (impreso) {
-                        await marcarImpresa();
-                        if (window.showToast) window.showToast("Comanda impresa", "success", 2500);
-                        document.body.dispatchEvent(new CustomEvent('orderUpdated'));
-                        if (window.MainchWhatsAppBadge && typeof window.MainchWhatsAppBadge.refresh === 'function') {
-                            window.MainchWhatsAppBadge.refresh();
-                        }
-                        return true;
-                    }
-
-                    // Fallback: abrir ticket HTML 80mm en nueva pestaña y marcar impresa.
-                    if (fallbackHtmlUrl) {
-                        window.open(fallbackHtmlUrl, "_blank", "noopener,noreferrer");
-                    }
-                    await marcarImpresa();
-                    if (window.showToast) {
-                        window.showToast("Sin impresora directa: ticket abierto en nueva pestaña.", "warning", 4000);
-                    }
+                const notificar = () => {
                     document.body.dispatchEvent(new CustomEvent('orderUpdated'));
                     if (window.MainchWhatsAppBadge && typeof window.MainchWhatsAppBadge.refresh === 'function') {
                         window.MainchWhatsAppBadge.refresh();
                     }
-                    return false;
+                };
+
+                try {
+                    // Cascada unica: Local Agent -> WebUSB / Web Serial -> iframe silencioso.
+                    // NUNCA abrir la gaveta de dinero en la comanda de cocina.
+                    const opciones = {
+                        openDrawer: false,
+                        datosUrl: datosUrl || null,
+                        fallbackHtmlUrl: fallbackHtmlUrl || null
+                    };
+
+                    const impreso = await this.printOrderDirectly(ordenId, opciones);
+
+                    await marcarImpresa();
+                    if (window.showToast) {
+                        window.showToast(
+                            impreso ? "Comanda impresa" : "Comanda enviada a impresion del sistema.",
+                            impreso ? "success" : "warning",
+                            3000
+                        );
+                    }
+                    notificar();
+                    return !!impreso;
                 } catch (e) {
                     console.error("KDS print error:", e);
                     if (window.showToast) window.showToast(e.message || "No se pudo imprimir la comanda.", "error", 5000);
@@ -975,6 +953,23 @@
                 }
             }
         };
+
+        // Delegacion global: las tarjetas del KDS se reemplazan via HTMX,
+        // por lo que el listener vive en document y nunca queda sin cablear.
+        document.addEventListener("click", function (ev) {
+            var btn = ev.target && ev.target.closest ? ev.target.closest(".btn-imprimir-kds") : null;
+            if (!btn) return;
+            ev.preventDefault();
+            if (window.MainchDirectPrint && typeof window.MainchDirectPrint.printOrderFromKds === "function") {
+                window.MainchDirectPrint.printOrderFromKds(
+                    btn.getAttribute("data-id"),
+                    btn.getAttribute("data-url-datos"),
+                    btn.getAttribute("data-url-marcar"),
+                    btn.getAttribute("data-url-fallback"),
+                    btn
+                );
+            }
+        });
     </script>
 
     {% if current_tenant %}

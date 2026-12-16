@@ -446,27 +446,4 @@
         {% endif %}
     </div>
 
-    <script>
-        (function () {
-            var board = document.getElementById('kds-board');
-            if (!board) return;
-            board.querySelectorAll('.btn-imprimir-kds').forEach(function (btn) {
-                if (btn.getAttribute('data-imprimir-wired') === '1') return;
-                btn.setAttribute('data-imprimir-wired', '1');
-                btn.addEventListener('click', function () {
-                    if (!window.MainchDirectPrint || typeof window.MainchDirectPrint.printOrderFromKds !== 'function') {
-                        window.open(btn.getAttribute('data-url-fallback'), '_blank', 'noopener,noreferrer');
-                        return;
-                    }
-                    window.MainchDirectPrint.printOrderFromKds(
-                        btn.getAttribute('data-id'),
-                        btn.getAttribute('data-url-datos'),
-                        btn.getAttribute('data-url-marcar'),
-                        btn.getAttribute('data-url-fallback'),
-                        btn
-                    );
-                });
-            });
-        })();
-    </script>
 </div>
