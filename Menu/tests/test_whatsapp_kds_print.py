@@ -196,3 +196,68 @@ class KdsBoardRenderTests(_BaseKdsPrint):
         sig_despues = res2.context["kds_sig"]
         self.assertNotEqual(sig_antes, sig_despues)
         self.assertIn("IMPRESA", res2.content.decode("utf-8"))
+
+
+class KdsFooterLayoutTests(_BaseKdsPrint):
+    """El CTA grande de impresión no debe convivir en la fila de acciones."""
+
+    def test_whatsapp_sin_imprimir_renderiza_cta_full_width_separado(self):
+        orden = self.crear_orden(canal_venta=Orden.CANAL_WHATSAPP)
+        self.agregar_item(orden)
+
+        res = self.client.get(f"/r/{self.tenant.slug}/kds/")
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+
+        # El botón grande de impresión va en su propio bloque full-width.
+        self.assertIn("w-full inline-flex items-center justify-center", html)
+        # No debe duplicarse el botón de impresora en la fila de acciones.
+        self.assertEqual(html.count('class="btn-imprimir-kds'), 1)
+        # Contenedor flex-col para apilar CTA y fila de acciones.
+        self.assertIn("flex flex-col gap-2", html)
+        # El botón Completar sigue presente y fuera del bloque del CTA.
+        idx_cta = html.index('class="btn-imprimir-kds')
+        idx_completar = html.index('btn-confirmar-kds')
+        self.assertLess(idx_cta, idx_completar)
+
+    def test_orden_regular_conserva_fila_compacta_de_acciones(self):
+        orden = self.crear_orden(canal_venta=Orden.CANAL_LOCAL)
+        self.agregar_item(orden)
+
+        res = self.client.get(f"/r/{self.tenant.slug}/kds/")
+        html = res.content.decode("utf-8")
+
+        self.assertIn('class="btn-imprimir-kds', html)
+        self.assertNotIn("w-full inline-flex items-center justify-center", html)
+        self.assertIn("shrink-0", html)
+
+
+class AlertaGlobalWhatsAppTests(_BaseKdsPrint):
+    """La alerta global debe activarse también en sesiones Nivel 1 (sin user)."""
+
+    def _sesion_nivel1(self):
+        self.client.logout()
+        session = self.client.session
+        session["restaurante_id"] = self.tenant.id
+        session["active_tenant_slug"] = self.tenant.slug
+        session.save()
+
+    def test_sesion_nivel_anonima_recibe_badge_y_poller(self):
+        self._sesion_nivel1()
+
+        res = self.client.get(f"/r/{self.tenant.slug}/kds/")
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode("utf-8")
+
+        self.assertIn('id="wsp-badge-nav"', html)
+        self.assertIn("api/whatsapp/pendientes-impresion/", html)
+        # Sin seedDone (ya no se tragan los pedidos de la primera carga).
+        self.assertNotIn("seedDone", html)
+        # Sin utilidades arbitrarias que no existen en el CSS precompilado.
+        self.assertNotIn("z-[9999]", html)
+        # El popup usa estilos inline inmunes al bundle precompilado.
+        self.assertIn("z-index:99999", html)
+        self.assertIn("translateX(-10px)", html)
+        # Polling cada 4s, inmediato si el DOM ya está listo.
+        self.assertIn("setInterval(refrescar, 4000)", html)
+        self.assertIn('document.readyState === "loading"', html)

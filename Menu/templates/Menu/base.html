@@ -977,7 +977,7 @@
         };
     </script>
 
-    {% if current_tenant and user.is_authenticated %}
+    {% if current_tenant %}
     <script>
         // =====================================================================
         // ALERTA GLOBAL PEDIDOS WHATSAPP SIN IMPRIMIR (badge + popup + chime)
@@ -987,7 +987,6 @@
             var KDS_URL = "{{ url_kds|escapejs }}";
             var POLL_URL = "/r/" + SLUG + "/api/whatsapp/pendientes-impresion/";
             var SEEN_KEY = "mainch_wsp_seen_" + SLUG;
-            var seedDone = false;
 
             function leerSeen() {
                 try {
@@ -1057,14 +1056,19 @@
             function showPopup(ordenes) {
                 if (!ordenes || !ordenes.length) return;
                 var first = ordenes[0];
+                var existente = document.getElementById("wsp-popup");
+                if (existente && existente.parentElement) existente.remove();
                 var popup = document.createElement("a");
                 popup.id = "wsp-popup";
                 popup.href = KDS_URL;
-                popup.className = "fixed top-4 left-4 z-[9999] pointer-events-auto flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold shadow-lg border border-emerald-400 opacity-0 -translate-x-2 transition-all duration-300 no-underline";
                 popup.setAttribute("role", "alert");
+                // Estilos inline: la hoja de Tailwind está precompilada y no
+                // garantiza utilidades arbitrarias de z-index/posición.
+                popup.style.cssText = "position:fixed;top:16px;left:16px;z-index:99999;display:flex;align-items:center;gap:8px;padding:10px 16px;border-radius:12px;background:#059669;color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border:1px solid #34d399;box-shadow:0 10px 25px rgba(0,0,0,0.25);opacity:0;transform:translateX(-10px);transition:opacity 220ms ease,transform 220ms ease;pointer-events:auto;";
                 var icono = document.createElement("i");
                 icono.setAttribute("data-lucide", "message-circle");
-                icono.className = "w-4 h-4";
+                icono.style.width = "16px";
+                icono.style.height = "16px";
                 var texto = document.createElement("span");
                 var partes = "Nuevo pedido WhatsApp · " + (first.cliente || "Cliente WhatsApp");
                 if (first.order_id_externo) partes += " " + first.order_id_externo;
@@ -1074,11 +1078,15 @@
                 document.body.appendChild(popup);
                 if (window.lucide) lucide.createIcons({ root: popup });
                 requestAnimationFrame(function () {
-                    popup.classList.remove("opacity-0", "-translate-x-2");
+                    popup.style.opacity = "1";
+                    popup.style.transform = "translateX(0)";
                 });
                 setTimeout(function () {
-                    popup.classList.add("opacity-0", "-translate-x-2");
-                    setTimeout(function () { if (popup.parentElement) popup.remove(); }, 320);
+                    popup.style.opacity = "0";
+                    popup.style.transform = "translateX(-10px)";
+                    setTimeout(function () {
+                        if (popup.parentElement) popup.remove();
+                    }, 260);
                 }, 2500);
             }
 
@@ -1091,18 +1099,10 @@
                         var ordenes = data.ordenes || [];
                         setBadge(count);
 
+                        // sessionStorage guarda los ids ya notificados: así se
+                        // alerta de inmediato (incluso al recargar/navegar) y
+                        // no se repite la alerta por el mismo pedido.
                         var ids = ordenes.map(function (o) { return o.id; });
-                        if (!seedDone) {
-                            // Primera carga: sembrar los ids existentes sin disparar alertas viejas.
-                            seedDone = true;
-                            var vistos = leerSeen();
-                            ids.forEach(function (id) {
-                                if (vistos.indexOf(id) === -1) vistos.push(id);
-                            });
-                            guardarSeen(vistos);
-                            return;
-                        }
-
                         var vistos = leerSeen();
                         var nuevos = ids.filter(function (id) { return vistos.indexOf(id) === -1; });
                         if (nuevos.length) {
@@ -1118,10 +1118,15 @@
             }
 
             window.MainchWhatsAppBadge = { refresh: refrescar };
-            document.addEventListener("DOMContentLoaded", function () {
+            function iniciarAlertas() {
                 refrescar();
-                setInterval(refrescar, 6000);
-            });
+                setInterval(refrescar, 4000);
+            }
+            if (document.readyState === "loading") {
+                document.addEventListener("DOMContentLoaded", iniciarAlertas);
+            } else {
+                iniciarAlertas();
+            }
         })();
     </script>
     {% endif %}
