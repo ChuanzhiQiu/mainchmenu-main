@@ -1,7 +1,8 @@
 from django.contrib import admin
 from django.utils.html import format_html
 from .models import (
-    Plato, Orden, Menu, OrdenItem, Insumo, RecetaItem, MovimientoStock, Restaurante, Categoria
+    Plato, Orden, Menu, OrdenItem, Insumo, RecetaItem, MovimientoStock, Restaurante, Categoria,
+    IntegracionWhatsApp,
 )
 
 
@@ -162,3 +163,15 @@ class OrdenAdmin(admin.ModelAdmin):
     search_fields = ('cliente', 'id')
     readonly_fields = ('fecha', 'hora', 'monto_total', 'fecha_completada', 'stock_descontado')
     inlines = [OrdenItemInline]
+
+
+@admin.register(IntegracionWhatsApp)
+class IntegracionWhatsAppAdmin(admin.ModelAdmin):
+    """Configuración del bot de WhatsApp por restaurante (solo superusuario)."""
+    list_display = ('id', 'restaurante', 'activo', 'key_id', 'actualizado_en')
+    list_filter = ('activo',)
+    search_fields = ('key_id', 'restaurante__nombre', 'restaurante__slug')
+    readonly_fields = ('credenciales_cifradas', 'creado_en', 'actualizado_en')
+
+    def has_add_permission(self, request):
+        return False
