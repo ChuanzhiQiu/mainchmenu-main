@@ -15,10 +15,13 @@ Reglas de negocio aplicadas (ver AGENTS.md):
   (pago_service.registrar_pago no sobrescribe ``tipo_pago``).
 """
 
-from decimal import Decimal, ROUND_HALF_UP
+import calendar
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.db.models import Case, Count, DecimalField, Q, Sum, Value, When
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, ExtractMonth, ExtractYear
+from django.utils import timezone
 
 from Menu.models import Orden, Pago
 
@@ -38,6 +41,36 @@ DIAS_SEMANA_ES = (
 
 # Expresión monetaria reutilizable para los agregados.
 _MONEDA = DecimalField(max_digits=12, decimal_places=2)
+
+CANALES_DELIVERY = (
+    Orden.CANAL_UBER_EATS,
+    Orden.CANAL_PEDIDOS_YA,
+    Orden.CANAL_DELIVERY,
+)
+_DELIVERY_COLORES = {
+    Orden.CANAL_UBER_EATS: "#10b981",
+    Orden.CANAL_PEDIDOS_YA: "#fb7185",
+    Orden.CANAL_DELIVERY: "#38bdf8",
+}
+_DELIVERY_SUBTITULOS = {
+    Orden.CANAL_UBER_EATS: "Canal app integrado",
+    Orden.CANAL_PEDIDOS_YA: "Canal app integrado",
+    Orden.CANAL_DELIVERY: "Propio / histórico",
+}
+
+ANIO_MIN = 1990
+ANIO_MAX = 2100
+MESES_CORTOS_ES = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+MESES_ES = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre")
+YOY_CANAL_OPCIONES = (
+    ("todos", "Todos los canales"),
+    (Orden.CANAL_LOCAL, "Local / Salón"),
+    ("delivery", "Delivery (todas las plataformas)"),
+    (Orden.CANAL_UBER_EATS, "Uber Eats"),
+    (Orden.CANAL_PEDIDOS_YA, "Pedidos Ya"),
+    (Orden.CANAL_DELIVERY, "Delivery Propio"),
+    (Orden.CANAL_WHATSAPP, "WhatsApp"),
+)
 
 
 def _q(valor):
@@ -428,3 +461,299 @@ def construir_desglose_periodo(ordenes_completadas, restaurante):
         "canales_counts": [r["cantidad"] for r in desglose_canales],
         "canales_totales": [float(r["total"]) for r in desglose_canales],
     }
+
+
+def _armar_evolucion_delivery(fechas, totales_por_canal, pedidos_por_canal):
+    """Construye la estructura de evolución diaria de delivery por plataforma."""
+    labels = [f.strftime("%Y-%m-%d") for f in fechas]
+    etiquetas = dict(Orden.CANAL_CHOICES)
+    totales_diarios_dec = [CERO for _ in fechas]
+    pedidos_diarios = [0 for _ in fechas]
+    por_canal = {}
+    series = []
+    total_delivery_dec = CERO
+    total_delivery_pedidos = 0
+
+    for codigo in CANALES_DELIVERY:
+        mapa_tot = totales_por_canal.get(codigo, {})
+        mapa_ped = pedidos_por_canal.get(codigo, {})
+        totales_dec = [_q(mapa_tot.get(f, CERO)) for f in fechas]
+        pedidos = [int(mapa_ped.get(f, 0)) for f in fechas]
+        total_periodo = _q(sum(totales_dec, CERO))
+        total_pedidos = sum(pedidos)
+        total_delivery_dec += total_periodo
+        total_delivery_pedidos += total_pedidos
+        for i in range(len(fechas)):
+            totales_diarios_dec[i] += totales_dec[i]
+            pedidos_diarios[i] += pedidos[i]
+        label = etiquetas.get(codigo, codigo)
+        color = _DELIVERY_COLORES[codigo]
+        por_canal[codigo] = {
+            "codigo": codigo,
+            "label": label,
+            "subtitulo": _DELIVERY_SUBTITULOS[codigo],
+            "color": color,
+            "total": total_periodo,
+            "pedidos": total_pedidos,
+            "porcentaje": CERO,
+            "ticket_promedio": _ticket_promedio(total_periodo, total_pedidos),
+        }
+        series.append(
+            {
+                "codigo": codigo,
+                "label": label,
+                "color": color,
+                "totales": [float(v) for v in totales_dec],
+                "pedidos": pedidos,
+                "total_periodo": float(total_periodo),
+                "total_pedidos": total_pedidos,
+            }
+        )
+
+    total_delivery_dec = _q(total_delivery_dec)
+    for codigo in CANALES_DELIVERY:
+        por_canal[codigo]["porcentaje"] = _pct(
+            por_canal[codigo]["total"], total_delivery_dec
+        )
+    resumen = [por_canal[c] for c in CANALES_DELIVERY]
+    return {
+        "labels": labels,
+        "totales_diarios": [float(v) for v in totales_diarios_dec],
+        "pedidos_diarios": pedidos_diarios,
+        "total_delivery_clp": total_delivery_dec,
+        "total_delivery_pedidos": total_delivery_pedidos,
+        "por_canal": por_canal,
+        "resumen_plataformas": resumen,
+        "payload_json": {
+            "labels": labels,
+            "total": {
+                "label": "Total Delivery",
+                "color": "#a855f7",
+                "totales": [float(v) for v in totales_diarios_dec],
+                "pedidos": pedidos_diarios,
+            },
+            "series": series,
+        },
+    }
+
+
+def evolucion_delivery_vacia():
+    """Estructura vacía de evolución de delivery con las 3 plataformas canónicas."""
+    return _armar_evolucion_delivery([], {}, {})
+
+
+def construir_evolucion_delivery(ordenes_completadas, restaurante):
+    """Evolución diaria de delivery por plataforma (una sola consulta SQL)."""
+    if restaurante is None:
+        return evolucion_delivery_vacia()
+    ordenes_qs = ordenes_completadas.filter(
+        restaurante=restaurante,
+        estado=Orden.ESTADO_COMPLETADA,
+        canal_venta__in=CANALES_DELIVERY,
+    )
+    filas = list(
+        ordenes_qs.values("fecha", "canal_venta")
+        .annotate(
+            pedidos=Count("id"),
+            total=Coalesce(Sum("monto_total"), CERO, output_field=_MONEDA),
+        )
+        .order_by("fecha")
+    )
+    fechas = sorted({fila["fecha"] for fila in filas if fila["fecha"] is not None})
+    totales_por_canal = {}
+    pedidos_por_canal = {}
+    for fila in filas:
+        fecha = fila["fecha"]
+        if fecha is None:
+            continue
+        codigo = fila["canal_venta"]
+        totales_por_canal.setdefault(codigo, {})[fecha] = _q(fila["total"])
+        pedidos_por_canal.setdefault(codigo, {})[fecha] = int(fila["pedidos"] or 0)
+    return _armar_evolucion_delivery(fechas, totales_por_canal, pedidos_por_canal)
+
+
+def _parse_anio(raw, default):
+    """Parsea un año válido en [ANIO_MIN, ANIO_MAX]; ante entradas raras usa default."""
+    if raw is None or isinstance(raw, bool):
+        return default
+    if isinstance(raw, int):
+        return raw if ANIO_MIN <= raw <= ANIO_MAX else default
+    if isinstance(raw, str):
+        texto = raw.strip()
+        if texto.isascii() and texto.isdigit():
+            valor = int(texto)
+            return valor if ANIO_MIN <= valor <= ANIO_MAX else default
+    return default
+
+
+def _normalizar_canal_yoy(raw):
+    codigo = raw.strip() if isinstance(raw, str) else ""
+    return codigo if codigo in dict(YOY_CANAL_OPCIONES) else "todos"
+
+
+def _fecha_corte_anual(anio, hoy):
+    return date(anio, hoy.month, min(hoy.day, calendar.monthrange(anio, hoy.month)[1]))
+
+
+def _variacion_decimal(valor_a, valor_b):
+    a, b = _q(valor_a), _q(valor_b)
+    dif = _q(b - a)
+    pct = _q(((b - a) * CIEN) / a) if a > CERO else None
+    return {"diferencia": dif, "porcentaje": pct, "tendencia": "up" if dif > CERO else ("down" if dif < CERO else "flat")}
+
+
+def _variacion_entera(valor_a, valor_b):
+    a, b = int(valor_a or 0), int(valor_b or 0)
+    dif = b - a
+    pct = _q((Decimal(dif) * CIEN) / Decimal(a)) if a > 0 else None
+    return {"diferencia": dif, "porcentaje": pct, "tendencia": "up" if dif > 0 else ("down" if dif < 0 else "flat")}
+
+
+def _es_mes_futuro(anio, mes, hoy):
+    return (anio > hoy.year) or (anio == hoy.year and mes > hoy.month)
+
+
+def _armar_comparativa_anual(
+    yr_a, yr_b, mismo_anio, anios_con_datos, anios_opciones, canal_cod, datos, ytd, hoy
+):
+    meses = []
+    serie_mensual = {"clp": {"a": [], "b": []}, "pedidos": {"a": [], "b": []}, "ticket": {"a": [], "b": []}}
+    serie_acumulado = {"clp": {"a": [], "b": []}, "pedidos": {"a": [], "b": []}, "ticket": {"a": [], "b": []}}
+    acum_total_a = acum_total_b = CERO
+    acum_ped_a = acum_ped_b = 0
+    for indice, mes in enumerate(range(1, 13)):
+        ped_a, tot_a = datos.get((yr_a, mes), (0, CERO))
+        ped_b, tot_b = datos.get((yr_b, mes), (0, CERO))
+        futuro_a = _es_mes_futuro(yr_a, mes, hoy) and ped_a == 0 and tot_a == CERO
+        futuro_b = _es_mes_futuro(yr_b, mes, hoy) and ped_b == 0 and tot_b == CERO
+        ticket_a = _ticket_promedio(tot_a, ped_a)
+        ticket_b = _ticket_promedio(tot_b, ped_b)
+        var_mes = None if (futuro_a or futuro_b) else _variacion_decimal(tot_a, tot_b)
+        if not futuro_a:
+            acum_total_a += tot_a
+            acum_ped_a += ped_a
+        if not futuro_b:
+            acum_total_b += tot_b
+            acum_ped_b += ped_b
+        acum_ticket_a = _ticket_promedio(acum_total_a, acum_ped_a)
+        acum_ticket_b = _ticket_promedio(acum_total_b, acum_ped_b)
+        valores_mes = {"clp": (tot_a, tot_b), "pedidos": (ped_a, ped_b), "ticket": (ticket_a, ticket_b)}
+        valores_acum = {
+            "clp": (acum_total_a, acum_total_b),
+            "pedidos": (acum_ped_a, acum_ped_b),
+            "ticket": (acum_ticket_a, acum_ticket_b),
+        }
+        for clave, (va, vb) in valores_mes.items():
+            serie_mensual[clave]["a"].append(None if futuro_a else (int(va) if clave == "pedidos" else float(va)))
+            serie_mensual[clave]["b"].append(None if futuro_b else (int(vb) if clave == "pedidos" else float(vb)))
+        for clave, (va, vb) in valores_acum.items():
+            serie_acumulado[clave]["a"].append(None if futuro_a else (int(va) if clave == "pedidos" else float(va)))
+            serie_acumulado[clave]["b"].append(None if futuro_b else (int(vb) if clave == "pedidos" else float(vb)))
+        meses.append({
+            "mes": mes, "corto": MESES_CORTOS_ES[indice], "nombre": MESES_ES[indice],
+            "total_a": tot_a, "pedidos_a": ped_a, "ticket_a": ticket_a,
+            "futuro_a": futuro_a, "en_curso_a": yr_a == hoy.year and mes == hoy.month,
+            "total_b": tot_b, "pedidos_b": ped_b, "ticket_b": ticket_b,
+            "futuro_b": futuro_b, "en_curso_b": yr_b == hoy.year and mes == hoy.month,
+            "variacion": var_mes,
+        })
+
+    total_a = _q(sum((fila["total_a"] for fila in meses), CERO))
+    pedidos_a = int(sum(fila["pedidos_a"] for fila in meses))
+    total_b = _q(sum((fila["total_b"] for fila in meses), CERO))
+    pedidos_b = int(sum(fila["pedidos_b"] for fila in meses))
+    resumen_a = {
+        "anio": yr_a, "total": total_a, "pedidos": pedidos_a,
+        "ticket_promedio": _ticket_promedio(total_a, pedidos_a),
+        "meses_con_venta": sum(1 for f in meses if f["total_a"] > CERO),
+        "es_en_curso": yr_a == hoy.year,
+    }
+    resumen_b = {
+        "anio": yr_b, "total": total_b, "pedidos": pedidos_b,
+        "ticket_promedio": _ticket_promedio(total_b, pedidos_b),
+        "meses_con_venta": sum(1 for f in meses if f["total_b"] > CERO),
+        "es_en_curso": yr_b == hoy.year,
+    }
+    filas_b = [f for f in meses if f["total_b"] > CERO]
+    mejor_mes_b = max(filas_b, key=lambda f: f["total_b"]) if filas_b else None
+    canal_label = dict(YOY_CANAL_OPCIONES)[canal_cod]
+    return {
+        "anio_a": yr_a, "anio_b": yr_b, "mismo_anio": mismo_anio,
+        "anios_con_datos": anios_con_datos, "anios_opciones": anios_opciones,
+        "canal": canal_cod, "canal_label": canal_label,
+        "canales_opciones": list(YOY_CANAL_OPCIONES),
+        "tiene_datos": (pedidos_a > 0 or pedidos_b > 0),
+        "solo_un_anio": (len(anios_con_datos) == 1),
+        "resumen_a": resumen_a, "resumen_b": resumen_b,
+        "variacion_total": _variacion_decimal(total_a, total_b),
+        "variacion_pedidos": _variacion_entera(pedidos_a, pedidos_b),
+        "variacion_ticket": _variacion_decimal(resumen_a["ticket_promedio"], resumen_b["ticket_promedio"]),
+        "ytd": ytd, "mejor_mes_b": mejor_mes_b, "meses": meses,
+        "payload_json": {
+            "anio_a": yr_a, "anio_b": yr_b, "canal_label": canal_label,
+            "labels": list(MESES_CORTOS_ES), "meses_largos": list(MESES_ES),
+            "mensual": serie_mensual, "acumulado": serie_acumulado,
+        },
+    }
+
+
+def comparativa_anual_vacia(anio_a=None, anio_b=None, canal="todos", hoy=None):
+    hoy = hoy or timezone.localdate()
+    canal_cod = _normalizar_canal_yoy(canal)
+    yr_b = _parse_anio(anio_b, hoy.year)
+    yr_a = _parse_anio(anio_a, max(ANIO_MIN, yr_b - 1))
+    return _armar_comparativa_anual(
+        yr_a=yr_a, yr_b=yr_b, mismo_anio=(yr_a == yr_b), anios_con_datos=[], anios_opciones=sorted({yr_a, yr_b}, reverse=True),
+        canal_cod=canal_cod, datos={}, ytd={"activo": False}, hoy=hoy,
+    )
+
+
+def construir_comparativa_anual(restaurante, anio_a=None, anio_b=None, canal="todos", hoy=None):
+    hoy = hoy or timezone.localdate()
+    canal_cod = _normalizar_canal_yoy(canal)
+    if restaurante is None:
+        return comparativa_anual_vacia(anio_a=anio_a, anio_b=anio_b, canal=canal_cod, hoy=hoy)
+    base_qs = Orden.all_objects.filter(restaurante=restaurante, estado=Orden.ESTADO_COMPLETADA)
+    anios_con_datos = [d.year for d in base_qs.dates("fecha", "year", order="DESC") if d is not None]
+    default_b = anios_con_datos[0] if anios_con_datos else hoy.year
+    default_a = anios_con_datos[1] if len(anios_con_datos) >= 2 else max(ANIO_MIN, default_b - 1)
+    yr_a = _parse_anio(anio_a, default_a)
+    yr_b = _parse_anio(anio_b, default_b)
+    mismo_anio = yr_a == yr_b
+    candidatos = list(anios_con_datos) + [yr_a, yr_b, default_a, default_b]
+    anios_opciones = sorted({y for y in candidatos if ANIO_MIN <= y <= ANIO_MAX}, reverse=True)
+    rango_q = Q(fecha__range=(date(yr_a, 1, 1), date(yr_a, 12, 31)))
+    if not mismo_anio:
+        rango_q |= Q(fecha__range=(date(yr_b, 1, 1), date(yr_b, 12, 31)))
+    qs = base_qs.filter(rango_q)
+    if canal_cod == "delivery":
+        qs = qs.filter(canal_venta__in=CANALES_DELIVERY)
+    elif canal_cod != "todos":
+        qs = qs.filter(canal_venta=canal_cod)
+    filas = (qs.annotate(anio=ExtractYear("fecha"), mes=ExtractMonth("fecha")).values("anio", "mes")
+             .annotate(pedidos=Count("id"), total=Coalesce(Sum("monto_total"), CERO, output_field=_MONEDA)))
+    datos = {}
+    for fila in filas:
+        if fila["anio"] is None or fila["mes"] is None:
+            continue
+        datos[(int(fila["anio"]), int(fila["mes"]))] = (int(fila["pedidos"] or 0), _q(fila["total"]))
+    if (yr_a == hoy.year or yr_b == hoy.year) and not mismo_anio:
+        corte_a = _fecha_corte_anual(yr_a, hoy)
+        corte_b = _fecha_corte_anual(yr_b, hoy)
+        agg = qs.aggregate(
+            total_a=Coalesce(Sum("monto_total", filter=Q(fecha__range=(date(yr_a, 1, 1), corte_a))), CERO, output_field=_MONEDA),
+            pedidos_a=Count("id", filter=Q(fecha__range=(date(yr_a, 1, 1), corte_a))),
+            total_b=Coalesce(Sum("monto_total", filter=Q(fecha__range=(date(yr_b, 1, 1), corte_b))), CERO, output_field=_MONEDA),
+            pedidos_b=Count("id", filter=Q(fecha__range=(date(yr_b, 1, 1), corte_b))),
+        )
+        total_a_ytd, pedidos_a_ytd = _q(agg["total_a"]), int(agg["pedidos_a"] or 0)
+        total_b_ytd, pedidos_b_ytd = _q(agg["total_b"]), int(agg["pedidos_b"] or 0)
+        ytd = {"activo": True, "corte_display": hoy.strftime("%d/%m"), "total_a": total_a_ytd, "pedidos_a": pedidos_a_ytd,
+               "total_b": total_b_ytd, "pedidos_b": pedidos_b_ytd,
+               "variacion_total": _variacion_decimal(total_a_ytd, total_b_ytd), "variacion_pedidos": _variacion_entera(pedidos_a_ytd, pedidos_b_ytd)}
+    else:
+        ytd = {"activo": False}
+    return _armar_comparativa_anual(
+        yr_a=yr_a, yr_b=yr_b, mismo_anio=mismo_anio, anios_con_datos=anios_con_datos, anios_opciones=anios_opciones,
+        canal_cod=canal_cod, datos=datos, ytd=ytd, hoy=hoy,
+    )
