@@ -25,6 +25,8 @@ from Menu.context_processors import app_environment
 from Menu.models import (
     ConfiguracionRestaurante,
     IntegracionUberEats,
+    IntegracionWhatsApp,
+    Plato,
     Restaurante,
 )
 
@@ -284,6 +286,25 @@ class SanitizarEntornoPruebasCommandTests(TestCase):
             restaurante=self.restaurante_b,
             credenciales_cifradas="payload-config-b",
         )
+        self.wa_a = IntegracionWhatsApp.all_objects.create(
+            restaurante=self.restaurante_a,
+            activo=True,
+        )
+        self.wa_a.set_webhook_secret("secret-wa-a")
+        self.wa_a.save()
+        self.wa_b = IntegracionWhatsApp.all_objects.create(
+            restaurante=self.restaurante_b,
+            activo=True,
+        )
+        self.wa_b.set_webhook_secret("secret-wa-b")
+        self.wa_b.save()
+        self.wa_key_a = self.wa_a.key_id
+        self.wa_key_b = self.wa_b.key_id
+        self.plato_a = Plato.all_objects.create(
+            nombre="Plato Sanitizado A",
+            valor="1000.00",
+            restaurante=self.restaurante_a,
+        )
 
     def _call(self, *args):
         out = StringIO()
@@ -354,3 +375,26 @@ class SanitizarEntornoPruebasCommandTests(TestCase):
         ):
             uuid.UUID(str(key))
             self.assertLessEqual(len(key), 100)
+
+    def test_confirm_rota_credenciales_whatsapp_y_conserva_platos(self):
+        with override_settings(APP_ENV="staging"):
+            self._call("--confirm")
+
+        for integracion, key_original in (
+            (self.wa_a, self.wa_key_a),
+            (self.wa_b, self.wa_key_b),
+        ):
+            integracion.refresh_from_db()
+            self.assertEqual(integracion.credenciales_cifradas, "")
+            self.assertFalse(integracion.activo)
+            self.assertNotEqual(integracion.key_id, key_original)
+            self.assertTrue(integracion.key_id.startswith("wa_"))
+            self.assertEqual(integracion.get_webhook_secret(), "")
+
+        self.assertTrue(Plato.all_objects.filter(pk=self.plato_a.pk).exists())
+        self.assertTrue(
+            Restaurante.objects.filter(pk=self.restaurante_a.pk).exists()
+        )
+        self.assertTrue(
+            Restaurante.objects.filter(pk=self.restaurante_b.pk).exists()
+        )

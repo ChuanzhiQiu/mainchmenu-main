@@ -1,4 +1,5 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import secrets
 import uuid
 from django.db import models
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
@@ -848,6 +849,17 @@ class Orden(models.Model):
         blank=True,
         help_text="Detalle estructurado de los cambios de la última edición para la comanda."
     )
+    telefono_cliente = models.CharField(
+        max_length=40,
+        blank=True,
+        default='',
+        verbose_name="Teléfono del Cliente"
+    )
+    comanda_impresa_en = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Comanda Impresa En"
+    )
 
     def __str__(self):
         return f"Orden {self.id} - {self.cliente} ({self.canal_venta} - {self.estado})"
@@ -965,6 +977,12 @@ class OrdenItem(models.Model):
         default=Decimal('0.00'),
         verbose_name="Precio Unitario Venta ($)",
         help_text="Precio congelado al momento de la venta respetando Price Tier del canal."
+    )
+    notas = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name="Notas del Ítem"
     )
 
     objects = TenantManager()
@@ -1994,6 +2012,90 @@ class IntegracionUberEats(models.Model):
     @property
     def tiene_credenciales_propias(self) -> bool:
         """True si el restaurante configuró credenciales propias de Uber Eats."""
+        return bool(self.credenciales_cifradas)
+
+
+class IntegracionWhatsApp(models.Model):
+    """
+    Configuración de la integración con el bot de WhatsApp por restaurante.
+
+    Almacena el `key_id` público de identificación y el `webhook_secret` cifrado
+    en reposo con Fernet (mismo patrón que `IntegracionUberEats`).
+    """
+    restaurante = models.OneToOneField(
+        'Restaurante',
+        on_delete=models.CASCADE,
+        related_name='integracion_whatsapp',
+        verbose_name="Restaurante"
+    )
+    activo = models.BooleanField(default=False, verbose_name="Integración Activa")
+    key_id = models.CharField(
+        max_length=64,
+        unique=True,
+        db_index=True,
+        blank=True,
+        default='',
+        verbose_name="Key ID"
+    )
+    credenciales_cifradas = models.TextField(
+        blank=True,
+        default='',
+        verbose_name="Credenciales Cifradas (Fernet Payload)"
+    )
+    creado_en = models.DateTimeField(auto_now_add=True, verbose_name="Creado en")
+    actualizado_en = models.DateTimeField(auto_now=True, verbose_name="Actualizado en")
+
+    objects = TenantManager()
+    all_objects = models.Manager()
+
+    class Meta:
+        base_manager_name = 'all_objects'
+        verbose_name = "Integración WhatsApp"
+        verbose_name_plural = "Integraciones WhatsApp"
+
+    def __str__(self):
+        return f"WhatsApp - {self.restaurante.nombre}"
+
+    def save(self, *args, **kwargs):
+        # El unique de key_id no admite múltiples cadenas vacías.
+        if not self.key_id:
+            self.key_id = f"wa_{secrets.token_hex(16)}"
+        super().save(*args, **kwargs)
+
+    def set_webhook_secret(self, secret: str) -> None:
+        """Cifra y almacena el webhook secret en el campo credenciales_cifradas."""
+        if not secret:
+            self.credenciales_cifradas = ""
+            return
+        from Menu.encryption import encrypt_data
+        self.credenciales_cifradas = encrypt_data({"webhook_secret": secret})
+
+    def get_webhook_secret(self) -> str:
+        """Descifra y retorna el webhook secret; devuelve "" si no existe o es inválido."""
+        if not self.credenciales_cifradas:
+            return ""
+        from Menu.encryption import decrypt_data
+        try:
+            data = decrypt_data(self.credenciales_cifradas, return_json=True)
+        except Exception:
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        return str(data.get("webhook_secret", "") or "")
+
+    def generar_credenciales(self, activar: bool = True):
+        """Genera un nuevo par (key_id, webhook_secret), cifra el secret y persiste."""
+        key_id = f"wa_{secrets.token_hex(16)}"
+        raw_secret = secrets.token_hex(32)
+        self.key_id = key_id
+        self.set_webhook_secret(raw_secret)
+        self.activo = activar
+        self.save()
+        return key_id, raw_secret
+
+    @property
+    def tiene_credenciales_propias(self) -> bool:
+        """True si el restaurante tiene un webhook secret configurado."""
         return bool(self.credenciales_cifradas)
 
 

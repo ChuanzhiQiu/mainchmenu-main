@@ -75,6 +75,19 @@ def _texto_o_vacio(valor) -> str:
     return str(valor).strip()
 
 
+MAX_LARGO_NOTAS = 255
+
+
+def _parsear_notas(valor) -> str:
+    """Normaliza las notas de un ítem (recortadas, tope ``OrdenItem.notas.max_length``)."""
+    return _texto_o_vacio(valor)[:MAX_LARGO_NOTAS]
+
+
+def _sufijo_notas(notas: str) -> str:
+    """Devuelve `` (notas)`` para la comanda, o ``''`` si el ítem no trae notas."""
+    notas = _parsear_notas(notas)
+    return f" ({notas})" if notas else ""
+
 def formatear_resumen_cambio(cambio: dict) -> str:
     """
     Formatea una entrada del diff de edición en una línea compacta para cocina.
@@ -93,9 +106,10 @@ def formatear_resumen_cambio(cambio: dict) -> str:
             delta_int = int(delta)
         except (TypeError, ValueError):
             delta_int = 0
+        sufijo = _sufijo_notas(cambio.get("notas") or "")
         if nombre:
-            return f"{delta_int:+d} {nombre}"
-        return f"{delta_int:+d}"
+            return f"{delta_int:+d} {nombre}{sufijo}"
+        return f"{delta_int:+d}{sufijo}"
 
     if accion in ("cliente", "mesa", "entrega", "descuento"):
         etiqueta = cambio.get("etiqueta") or ETIQUETAS_META.get(accion, accion.capitalize())
@@ -130,7 +144,13 @@ def validar_orden_editable(orden: Orden, restaurante: Restaurante) -> None:
             code="stock_descontado",
         )
 
-    if orden.canal_venta == Orden.CANAL_UBER_EATS or bool(orden.order_id_externo):
+    # Las órdenes de plataformas externas no se editan desde el POS. La excepción son
+    # las órdenes WhatsApp: nacen con ``order_id_externo`` (id del bot) pero su cocina
+    # se opera en el POS, por lo que sí deben poder corregirse mientras estén en curso.
+    if orden.canal_venta != Orden.CANAL_WHATSAPP and (
+        orden.canal_venta in (Orden.CANAL_UBER_EATS, Orden.CANAL_PEDIDOS_YA)
+        or bool(orden.order_id_externo)
+    ):
         raise OrderEditError(
             "Las órdenes de plataformas externas no se pueden editar.",
             status_code=403,
@@ -180,20 +200,23 @@ def _parsear_descuento(raw_descuento) -> Decimal:
         )
 
 
-def _parsear_items(data: dict) -> List[Tuple[str, int, int]]:
+def _parsear_items(data: dict) -> List[Tuple[str, int, int, str]]:
     """
-    Extrae ``(tipo, obj_id, cantidad)`` del payload (formato nuevo y legacy).
+    Extrae ``(tipo, obj_id, cantidad, notas)`` del payload (formato nuevo y legacy).
 
-    Consolida duplicados sumando cantidades y preservando el orden de inserción.
+    Consolida duplicados sumando cantidades solo cuando coinciden ``tipo``, ``obj_id``
+    y ``notas``; dos líneas del mismo plato con notas distintas permanecen separadas.
     """
-    orden_items: List[Tuple[str, int, int]] = []
+    orden_items: List[Tuple[str, int, int, str]] = []
 
-    def _agregar(tipo: str, obj_id: int, cantidad: int) -> None:
-        for indice, (tipo_prev, id_prev, cantidad_prev) in enumerate(orden_items):
-            if tipo_prev == tipo and id_prev == obj_id:
-                orden_items[indice] = (tipo_prev, id_prev, cantidad_prev + cantidad)
+    def _agregar(tipo: str, obj_id: int, cantidad: int, notas: str = "") -> None:
+        for indice, (tipo_prev, id_prev, cantidad_prev, notas_prev) in enumerate(orden_items):
+            if tipo_prev == tipo and id_prev == obj_id and notas_prev == notas:
+                orden_items[indice] = (
+                    tipo_prev, id_prev, cantidad_prev + cantidad, notas_prev
+                )
                 return
-        orden_items.append((tipo, obj_id, cantidad))
+        orden_items.append((tipo, obj_id, cantidad, notas))
 
     items_payload = data.get("items")
     if items_payload is not None:
@@ -235,7 +258,8 @@ def _parsear_items(data: dict) -> List[Tuple[str, int, int]]:
 
             if tipo not in ("plato", "menu"):
                 raise OrderEditError(f"Tipo de ítem no válido: '{tipo}'.")
-            _agregar(tipo, obj_id, cantidad)
+            notas = _parsear_notas(item.get("notas"))
+            _agregar(tipo, obj_id, cantidad, notas)
 
     for campo, tipo in (("platos", "plato"), ("menus", "menu")):
         crudo = data.get(campo)
@@ -262,7 +286,8 @@ def _parsear_items(data: dict) -> List[Tuple[str, int, int]]:
                 raise OrderEditError(
                     "Plato no encontrado." if tipo == "plato" else "Menú no encontrado."
                 )
-            _agregar(tipo, obj_id, cant)
+            notas = _parsear_notas(info.get("notas")) if isinstance(info, dict) else ""
+            _agregar(tipo, obj_id, cant, notas)
 
     if not orden_items:
         raise OrderEditError("La orden debe contener al menos un ítem.")
@@ -448,8 +473,12 @@ def editar_orden_en_curso(
         # 5. Ítems solicitados (consolidados y validados).
         items_solicitados = _parsear_items(data)
 
-        plato_ids = {obj_id for tipo, obj_id, _ in items_solicitados if tipo == "plato"}
-        menu_ids = {obj_id for tipo, obj_id, _ in items_solicitados if tipo == "menu"}
+        plato_ids = {
+            obj_id for tipo, obj_id, _, _notas in items_solicitados if tipo == "plato"
+        }
+        menu_ids = {
+            obj_id for tipo, obj_id, _, _notas in items_solicitados if tipo == "menu"
+        }
 
         platos_map = {
             p.id: p
@@ -462,31 +491,38 @@ def editar_orden_en_curso(
             for m in Menu.all_objects.filter(restaurante=restaurante, id__in=menu_ids)
         }
 
-        for tipo, obj_id, _ in items_solicitados:
+        for tipo, obj_id, _cantidad, _notas in items_solicitados:
             if tipo == "plato" and obj_id not in platos_map:
                 raise OrderEditError(f"Plato con ID {obj_id} no existe.")
             if tipo == "menu" and obj_id not in menus_map:
                 raise OrderEditError(f"Menú con ID {obj_id} no existe.")
 
-        # 6. Snapshot de los ítems actuales para calcular el delta.
-        prev_map: Dict[Tuple[str, int], Dict[str, Any]] = {}
+        # 6. Snapshot de los ítems actuales para calcular el delta. La clave incluye
+        # las notas: dos líneas del mismo producto con notas distintas son filas
+        # independientes y no deben fusionarse al editar.
+        prev_map: Dict[Tuple[str, int, str], Dict[str, Any]] = {}
         existentes = OrdenItem.all_objects.filter(
             orden=orden, restaurante=restaurante
         ).select_related("plato", "menu")
         for item in existentes:
+            notas_item = _parsear_notas(item.notas)
             if item.plato_id:
-                clave = ("plato", item.plato_id)
+                clave = ("plato", item.plato_id, notas_item)
                 nombre = item.plato.nombre if item.plato else ""
             else:
-                clave = ("menu", item.menu_id)
+                clave = ("menu", item.menu_id, notas_item)
                 nombre = item.menu.nombre if item.menu else ""
             acumulado = prev_map.get(clave, {}).get("cantidad", 0)
             prev_map[clave] = {"nombre": nombre, "cantidad": acumulado + item.cantidad}
 
         # 7. Bloqueo de productos agotados: solo si se agregan o aumentan.
-        for tipo, obj_id, nueva_cantidad in items_solicitados:
+        for tipo, obj_id, nueva_cantidad, _notas in items_solicitados:
             obj = platos_map[obj_id] if tipo == "plato" else menus_map[obj_id]
-            cantidad_previa = prev_map.get((tipo, obj_id), {}).get("cantidad", 0)
+            cantidad_previa = sum(
+                info["cantidad"]
+                for clave_prev, info in prev_map.items()
+                if clave_prev[0] == tipo and clave_prev[1] == obj_id
+            )
             if getattr(obj, "agotado", False) and nueva_cantidad > cantidad_previa:
                 raise OrderEditError(
                     f"El producto '{obj.nombre}' está agotado y no puede agregarse ni aumentarse.",
@@ -516,7 +552,7 @@ def editar_orden_en_curso(
         } if menu_ids else {}
 
         items_resueltos = []
-        for tipo, obj_id, cantidad in items_solicitados:
+        for tipo, obj_id, cantidad, notas in items_solicitados:
             if tipo == "plato":
                 obj = platos_map[obj_id]
                 res = resolver_precio_y_promo_item(
@@ -527,13 +563,13 @@ def editar_orden_en_curso(
                 res = resolver_precio_y_promo_item(
                     obj.precio_menus, cantidad, tiers_menu.get(obj_id)
                 )
-            items_resueltos.append((tipo, obj, cantidad, res))
+            items_resueltos.append((tipo, obj, cantidad, res, notas))
 
         subtotal_bruto = sum(
-            (res["subtotal_bruto"] for _, _, _, res in items_resueltos), CERO
+            (res["subtotal_bruto"] for _, _, _, res, _notas in items_resueltos), CERO
         )
         descuento_promos = sum(
-            (res["descuento_promocion"] for _, _, _, res in items_resueltos), CERO
+            (res["descuento_promocion"] for _, _, _, res, _notas in items_resueltos), CERO
         )
         descuento_promocion_orden = min(
             subtotal_bruto, _cuantizar(descuento_promos)
@@ -550,9 +586,9 @@ def editar_orden_en_curso(
         # 9. Diff estructurado para la comanda de cocina.
         cambios: List[Dict[str, Any]] = []
         nuevas_claves = set()
-        for tipo, obj, nueva_cantidad, _res in items_resueltos:
+        for tipo, obj, nueva_cantidad, _res, notas in items_resueltos:
             obj_id = obj.id
-            clave = (tipo, obj_id)
+            clave = (tipo, obj_id, notas)
             nuevas_claves.add(clave)
             cantidad_previa = prev_map.get(clave, {}).get("cantidad", 0)
             if nueva_cantidad == cantidad_previa:
@@ -564,6 +600,7 @@ def editar_orden_en_curso(
                 "tipo": tipo,
                 "id": obj_id,
                 "nombre": obj.nombre,
+                "notas": notas,
                 "cantidad_anterior": cantidad_previa,
                 "cantidad_nueva": nueva_cantidad,
                 "delta": delta,
@@ -574,12 +611,13 @@ def editar_orden_en_curso(
         for clave, info in prev_map.items():
             if clave in nuevas_claves:
                 continue
-            tipo, obj_id = clave
+            tipo, obj_id, notas = clave
             cambio = {
                 "accion": "quitar",
                 "tipo": tipo,
                 "id": obj_id,
                 "nombre": info["nombre"],
+                "notas": notas,
                 "cantidad_anterior": info["cantidad"],
                 "cantidad_nueva": 0,
                 "delta": -info["cantidad"],
@@ -614,8 +652,9 @@ def editar_orden_en_curso(
                 menu=obj if tipo == "menu" else None,
                 cantidad=cantidad,
                 precio_unitario=res["precio_unitario"],
+                notas=notas,
             )
-            for tipo, obj, cantidad, res in items_resueltos
+            for tipo, obj, cantidad, res, notas in items_resueltos
         ])
 
         mesa_anterior_id = orden.mesa_id
