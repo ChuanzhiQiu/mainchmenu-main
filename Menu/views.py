@@ -38,7 +38,14 @@ from django.urls import reverse
 from datetime import datetime, timedelta, date
 from django.db.models.functions import TruncDay, Coalesce
 from collections import Counter
-from Menu.services.analisis_service import construir_desglose_periodo, desglose_vacio
+from Menu.services.analisis_service import (
+    comparativa_anual_vacia,
+    construir_comparativa_anual,
+    construir_desglose_periodo,
+    construir_evolucion_delivery,
+    desglose_vacio,
+    evolucion_delivery_vacia,
+)
 from Menu.services.inventory_service import descontar_stock_orden
 from Menu.services.delivery_service import procesar_orden_delivery_externa
 from Menu.services.whatsapp_order_service import (
@@ -3029,6 +3036,9 @@ def data_analisis(request):
     restaurante = getattr(request, 'restaurante', None) or get_current_restaurante(request)
     fecha_inicio_param = request.GET.get('fecha_inicio')
     fecha_fin_param = request.GET.get('fecha_fin')
+    anio_a_param = request.GET.get("anio_a")
+    anio_b_param = request.GET.get("anio_b")
+    yoy_canal_param = request.GET.get("yoy_canal", "todos")
 
     try:
         if not fecha_inicio_param or not fecha_fin_param:
@@ -3062,18 +3072,6 @@ def data_analisis(request):
             delivery_facturado=Sum("monto_total", filter=filtro_delivery),
             local_pedidos=Count("id", filter=filtro_local),
             local_facturado=Sum("monto_total", filter=filtro_local),
-            ubereats_pedidos=Count(
-                "id", filter=filtro_completadas & Q(canal_venta=Orden.CANAL_UBER_EATS)
-            ),
-            ubereats_facturado=Sum(
-                "monto_total", filter=filtro_completadas & Q(canal_venta=Orden.CANAL_UBER_EATS)
-            ),
-            peya_pedidos=Count(
-                "id", filter=filtro_completadas & Q(canal_venta=Orden.CANAL_PEDIDOS_YA)
-            ),
-            peya_facturado=Sum(
-                "monto_total", filter=filtro_completadas & Q(canal_venta=Orden.CANAL_PEDIDOS_YA)
-            ),
         )
 
         total_ordenes_completadas = kpis["completadas"] or 0
@@ -3199,7 +3197,8 @@ def data_analisis(request):
         canales_venta_data = desglose["canales_counts"]
 
         # 7. Métricas Exclusivas de Evolución de Delivery
-        ordenes_delivery = ordenes_completadas.filter(canal_venta__in=canales_delivery_list)
+        evolucion_delivery = construir_evolucion_delivery(ordenes_completadas, restaurante)
+        resumen_delivery = evolucion_delivery["por_canal"]
 
         total_delivery_facturado = float(kpis["delivery_facturado"] or 0.0)
         total_delivery_pedidos = kpis["delivery_pedidos"] or 0
@@ -3210,21 +3209,26 @@ def data_analisis(request):
         ticket_promedio_local = (total_local_facturado / total_local_pedidos) if total_local_pedidos > 0 else 0.0
 
         # Participación de Apps: Uber Eats vs Pedidos Ya vs Delivery Propio
-        total_ubereats = float(kpis["ubereats_facturado"] or 0.0)
-        count_ubereats = kpis["ubereats_pedidos"] or 0
+        total_ubereats = float(resumen_delivery[Orden.CANAL_UBER_EATS]["total"])
+        count_ubereats = resumen_delivery[Orden.CANAL_UBER_EATS]["pedidos"]
 
-        total_peya = float(kpis["peya_facturado"] or 0.0)
-        count_peya = kpis["peya_pedidos"] or 0
+        total_peya = float(resumen_delivery[Orden.CANAL_PEDIDOS_YA]["total"])
+        count_peya = resumen_delivery[Orden.CANAL_PEDIDOS_YA]["pedidos"]
 
-        # Tendencia temporal de delivery por día
-        ventas_delivery_tiempo = (
-            ordenes_delivery.annotate(fecha_dia=TruncDay('fecha'))
-            .values("fecha_dia")
-            .annotate(total_ingresos=Sum("monto_total"), pedidos=Count("id"))
-            .order_by("fecha_dia")
+        total_delivery_propio = float(resumen_delivery[Orden.CANAL_DELIVERY]["total"])
+        count_delivery_propio = resumen_delivery[Orden.CANAL_DELIVERY]["pedidos"]
+
+        # Tendencia temporal de delivery por día (eje unificado por plataforma)
+        delivery_tiempo_labels = evolucion_delivery["labels"]
+        delivery_tiempo_data = evolucion_delivery["totales_diarios"]
+
+        comparativa_anual = construir_comparativa_anual(
+            restaurante,
+            anio_a=anio_a_param,
+            anio_b=anio_b_param,
+            canal=yoy_canal_param,
+            hoy=timezone.localdate(),
         )
-        delivery_tiempo_labels = [d['fecha_dia'].strftime('%Y-%m-%d') if hasattr(d['fecha_dia'], 'strftime') else str(d['fecha_dia']) for d in ventas_delivery_tiempo]
-        delivery_tiempo_data = [float(d['total_ingresos'] or 0.0) for d in ventas_delivery_tiempo]
 
     except Exception as e:
         logger.exception("Error procesando datos para data_analisis: %s", e)
@@ -3260,12 +3264,16 @@ def data_analisis(request):
         total_local_facturado = 0.0
         total_local_pedidos = 0
         ticket_promedio_local = 0.0
+        evolucion_delivery = evolucion_delivery_vacia()
         total_ubereats = 0.0
         count_ubereats = 0
         total_peya = 0.0
         count_peya = 0
+        total_delivery_propio = 0.0
+        count_delivery_propio = 0
         delivery_tiempo_labels = []
         delivery_tiempo_data = []
+        comparativa_anual = comparativa_anual_vacia(hoy=timezone.localdate())
         # Fallback de rango: una fecha inválida nunca debe romper el render.
         fecha_fin = timezone.localdate()
         fecha_inicio = fecha_fin - timedelta(days=30)
@@ -3285,6 +3293,7 @@ def data_analisis(request):
 
         # KPIs y Métricas Exclusivas de Delivery
         "total_delivery_facturado": total_delivery_facturado,
+        "total_delivery_clp": evolucion_delivery["total_delivery_clp"],
         "total_delivery_pedidos": total_delivery_pedidos,
         "ticket_promedio_delivery": round(ticket_promedio_delivery, 2),
         "total_local_facturado": total_local_facturado,
@@ -3294,8 +3303,14 @@ def data_analisis(request):
         "count_ubereats": count_ubereats,
         "total_peya": total_peya,
         "count_peya": count_peya,
+        "total_delivery_propio": total_delivery_propio,
+        "count_delivery_propio": count_delivery_propio,
+        "delivery_plataformas_resumen": evolucion_delivery["resumen_plataformas"],
+        "delivery_plataformas_json": _json_seguro_script(evolucion_delivery["payload_json"]),
         "delivery_tiempo_labels": _json_seguro_script(delivery_tiempo_labels),
         "delivery_tiempo_data": _json_seguro_script(delivery_tiempo_data),
+        "comparativa_anual": comparativa_anual,
+        "comparativa_anual_json": _json_seguro_script(comparativa_anual["payload_json"]),
 
         # Gráficos JSON
         "ventas_tiempo_labels": _json_seguro_script(ventas_tiempo_labels),

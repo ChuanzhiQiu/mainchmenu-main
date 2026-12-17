@@ -2,7 +2,18 @@
 {% load static formato %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+<style>
+.da-module-toggle{display:flex;align-items:center;gap:.55rem;width:100%;text-align:left;background:transparent;border:0;padding:0;color:inherit;cursor:pointer;font:inherit;}.da-module-toggle:focus-visible,.da-btn-focus:focus-visible{outline:2px solid #0284c7;outline-offset:2px;border-radius:.5rem;}
+.da-chevron{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transform:rotate(0deg);opacity:.75;}.da-module-toggle[aria-expanded="false"] .da-chevron{transform:rotate(-90deg);}
+@media (prefers-reduced-motion: no-preference){.da-chevron{transition:transform .2s ease;}}
+.da-module-body[hidden]:not([hidden="until-found"]){display:none!important;}.da-module[data-collapsed="true"] > .da-module-head{border-bottom-color:transparent;margin-bottom:0;padding-bottom:0;}.da-module-band[data-collapsed="true"] > .da-module-head{border-bottom-color:transparent;}
+.da-toggle-all[aria-expanded="true"] .da-only-expand,.da-toggle-all[aria-expanded="false"] .da-only-collapse{display:none;}.da-collapsed-hint{display:none;}.da-module[data-collapsed="true"] .da-collapsed-hint,.da-module-band[data-collapsed="true"] .da-collapsed-hint{display:inline-flex;}
+.da-tabular{font-variant-numeric:tabular-nums;}.da-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}.da-chart-h-lg{height:18rem;}.da-chart-h-md{height:15rem;}.da-chart-h-sm{height:12rem;}
+.da-dark-seg{display:inline-flex;border-radius:.5rem;border:1px solid #334155;background:#0f172a;padding:2px;gap:2px;}.da-dark-seg-btn{padding:.25rem .6rem;border-radius:.375rem;font-size:11px;font-weight:700;color:#94a3b8;background:transparent;border:0;cursor:pointer;}.da-dark-seg-btn:hover{color:#e2e8f0;}.da-dark-seg-btn[aria-pressed="true"]{background:#334155;color:#ffffff;}
+.da-pill{display:inline-flex;align-items:center;gap:.35rem;padding:.2rem .6rem;border-radius:9999px;font-size:11px;font-weight:700;border:1px solid #475569;background:rgba(15,23,42,.6);color:#cbd5e1;cursor:pointer;}.da-pill:hover{border-color:#94a3b8;color:#ffffff;}.da-pill[aria-pressed="true"]{background:#1e293b;color:#ffffff;border-color:var(--da-pill-color,#a855f7);box-shadow:inset 0 0 0 1px var(--da-pill-color,#a855f7);}
+.da-dot{width:.5rem;height:.5rem;border-radius:9999px;flex-shrink:0;display:inline-block;}.da-card-propio{border-color:rgba(56,189,248,.35);}.da-text-sky{color:#7dd3fc;}.da-badge-sky{background:rgba(14,165,233,.2);color:#7dd3fc;}.da-card-yoy-b{background:linear-gradient(135deg,#0284c7,#4f46e5);color:#ffffff;}.da-yoy-sub{color:rgba(224,242,254,.9);}.da-seg-light-btn[aria-pressed="true"]{background:#ffffff;color:#0369a1;box-shadow:0 1px 2px rgba(15,23,42,.08);}
+</style>
+<div id="data-analisis-root" data-tenant-key="{% if restaurante %}{{ restaurante.slug|default:restaurante.id }}{% else %}default{% endif %}" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
     
     <!-- Encabezado y Filtro Temporal -->
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
@@ -16,6 +27,9 @@
         </div>
 
         <form method="get" class="flex flex-wrap items-center gap-3">
+            {% if request.GET.anio_a %}<input type="hidden" name="anio_a" value="{{ comparativa_anual.anio_a }}">{% endif %}
+            {% if request.GET.anio_b %}<input type="hidden" name="anio_b" value="{{ comparativa_anual.anio_b }}">{% endif %}
+            {% if request.GET.yoy_canal %}<input type="hidden" name="yoy_canal" value="{{ comparativa_anual.canal }}">{% endif %}
             <div class="flex items-center gap-2">
                 <label for="fecha_inicio" class="text-xs font-bold text-slate-600">Desde:</label>
                 <input type="date" id="fecha_inicio" name="fecha_inicio" value="{{ fecha_inicio }}" required 
@@ -30,10 +44,23 @@
                 <i data-lucide="filter" class="w-3.5 h-3.5"></i>
                 <span>Aplicar Rango</span>
             </button>
+            <button type="button" id="btn-toggle-all-modules" commandfor="data-analisis-root" command="--toggle-all-modules" aria-expanded="true"
+                    class="da-toggle-all da-btn-focus px-3 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-xs font-bold inline-flex items-center gap-1.5">
+                <i data-lucide="chevrons-down-up" class="w-3.5 h-3.5 da-only-collapse" aria-hidden="true"></i>
+                <i data-lucide="chevrons-up-down" class="w-3.5 h-3.5 da-only-expand" aria-hidden="true"></i>
+                <span class="da-only-collapse">Minimizar todo</span>
+                <span class="da-only-expand">Expandir todo</span>
+            </button>
         </form>
     </div>
 
     <!-- TARJETAS DE KPIS PRINCIPALES -->
+    <section id="resumen-general" class="da-module-band bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden" data-module-id="resumen-general" data-collapsed="false">
+        <div class="da-module-head px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-slate-50/50">
+            <h2 class="text-lg font-black text-slate-900 min-w-0 flex-1"><button type="button" class="da-module-toggle" data-module-toggle="resumen-general" aria-expanded="true" aria-controls="panel-resumen-general"><span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span><i data-lucide="layout-dashboard" class="w-5 h-5 text-emerald-600 shrink-0" aria-hidden="true"></i><span class="min-w-0"><span class="block">Resumen General</span><span class="block text-xs text-slate-500" style="font-weight:400">Indicadores principales del rango seleccionado.</span></span></button></h2>
+            <span class="da-collapsed-hint da-tabular inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">${{ total_facturado|intdot }} · {{ total_ordenes_completadas }} ped.</span>
+        </div>
+        <div id="panel-resumen-general" class="da-module-body p-4 sm:p-6">
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <!-- KPI 1: Facturación Total -->
         <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
@@ -98,24 +125,21 @@
             </div>
         </div>
     </div>
+        </div>
+    </section>
 
     <!-- ========================================================================= -->
     <!-- SECCIÓN: DESGLOSE DEL TOTAL DEL PERÍODO ($ CLP) — CONCILIACIÓN Y TABLAS -->
     <!-- ========================================================================= -->
-    <section id="desglose-periodo-clp" class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/50">
-            <div class="flex items-center gap-2">
-                <i data-lucide="scale" class="w-5 h-5 text-emerald-600"></i>
-                <div>
-                    <h2 class="text-lg font-black text-slate-900">Desglose del Total del Período ($ CLP)</h2>
-                    <p class="text-xs text-slate-500">Conciliación de descuentos, métodos de pago, canales de venta y detalle día a día.</p>
-                </div>
-            </div>
+    <section id="desglose-periodo-clp" class="da-module-band bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden" data-module-id="desglose-periodo" data-collapsed="false">
+        <div class="da-module-head px-6 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/50">
+            <div class="flex items-center gap-2 min-w-0 flex-1"><h2 class="text-lg font-black text-slate-900 min-w-0 flex-1"><button type="button" class="da-module-toggle" data-module-toggle="desglose-periodo" aria-expanded="true" aria-controls="panel-desglose-periodo"><span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span><i data-lucide="scale" class="w-5 h-5 text-emerald-600 shrink-0" aria-hidden="true"></i><span class="min-w-0"><span class="block">Desglose del Total del Período ($ CLP)</span><span class="block text-xs text-slate-500" style="font-weight:400">Conciliación de descuentos, métodos de pago, canales de venta y detalle día a día.</span></span></button></h2></div>
             <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 whitespace-nowrap">
                 <i data-lucide="calendar-range" class="w-3.5 h-3.5"></i>
                 <span>{{ fecha_inicio }} → {{ fecha_fin }}</span>
             </span>
         </div>
+        <div id="panel-desglose-periodo" class="da-module-body">
 
         <!-- a) Conciliación de Descuentos -->
         <div class="p-6 border-b border-slate-200 bg-slate-50/30" data-section="conciliacion-descuentos">
@@ -345,34 +369,25 @@
                 </div>
             </div>
         </div>
+        </div>
     </section>
 
     <!-- ========================================================================= -->
     <!-- NUEVA SECCIÓN: EVOLUCIÓN Y RENDIMIENTO DEL DELIVERY (UBER EATS / PEYA)   -->
     <!-- ========================================================================= -->
-    <div class="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-slate-700">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-6 border-b border-slate-700/80 gap-4 mb-6">
-            <div class="flex items-center gap-3">
-                <div class="w-12 h-12 rounded-2xl bg-purple-500/20 text-purple-400 border border-purple-500/30 flex items-center justify-center">
-                    <i data-lucide="bike" class="w-6 h-6"></i>
-                </div>
-                <div>
-                    <h2 class="text-xl sm:text-2xl font-black text-white tracking-tight">Evolución del Delivery</h2>
-                    <p class="text-xs text-slate-400 mt-0.5">Análisis comparativo de canales: Uber Eats, Pedidos Ya vs. Venta Local en Salón.</p>
-                </div>
-            </div>
-            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-purple-500/30 text-purple-300 border border-purple-400/30">
-                <i data-lucide="activity" class="w-3.5 h-3.5"></i>
-                <span>Price Tiers & APIs Activas</span>
-            </span>
+    <section id="evolucion-delivery" class="da-module bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl border border-slate-700" data-module-id="evolucion-delivery" data-collapsed="false">
+        <div class="da-module-head flex flex-col sm:flex-row sm:items-center sm:justify-between pb-6 border-b border-slate-700/80 gap-4 mb-6">
+            <div class="flex items-center gap-3 min-w-0 flex-1"><div class="w-12 h-12 rounded-2xl bg-purple-500/20 text-purple-400 border border-purple-500/30 flex items-center justify-center shrink-0"><i data-lucide="bike" class="w-6 h-6"></i></div><h2 class="text-xl sm:text-2xl font-black text-white tracking-tight min-w-0 flex-1"><button type="button" class="da-module-toggle" data-module-toggle="evolucion-delivery" aria-expanded="true" aria-controls="panel-evolucion-delivery"><span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span><span class="min-w-0"><span class="block">Evolución del Delivery</span><span class="block text-xs text-slate-400 mt-0.5" style="font-weight:400">Análisis comparativo de canales: Uber Eats, Pedidos Ya, Delivery Propio vs. Venta Local en Salón.</span></span></button></h2></div>
+            <div class="flex flex-wrap items-center gap-2"><span class="da-collapsed-hint da-tabular inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-slate-800 text-slate-200 border border-slate-700">${{ total_delivery_clp|intdot }} · {{ total_delivery_pedidos }} ped.</span><span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-purple-500/30 text-purple-300 border border-purple-400/30"><i data-lucide="activity" class="w-3.5 h-3.5"></i><span>Price Tiers & APIs Activas</span></span></div>
         </div>
+        <div id="panel-evolucion-delivery" class="da-module-body">
 
-        <!-- 4 Tarjetas Comparativas Salón vs Delivery -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <!-- 5 Tarjetas Comparativas Salón vs Delivery -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
             <!-- Facturación Delivery -->
             <div class="bg-slate-800/80 p-4 rounded-2xl border border-purple-500/30">
                 <span class="text-[11px] font-bold uppercase tracking-wider text-purple-300">Venta Delivery Total</span>
-                <h4 class="text-2xl font-black text-white mt-1">${{ total_delivery_facturado|intdot }}</h4>
+                <h4 class="text-2xl font-black text-white mt-1">${{ total_delivery_clp|intdot }}</h4>
                 <p class="text-xs text-slate-400 mt-1">{{ total_delivery_pedidos }} pedidos despachados</p>
             </div>
 
@@ -383,94 +398,95 @@
                 <p class="text-xs text-slate-400 mt-1">vs ${{ ticket_promedio_local|intdot }} en Salón Local</p>
             </div>
 
-            <!-- Participación Uber Eats -->
-            <div class="bg-slate-800/80 p-4 rounded-2xl border border-slate-700">
-                <div class="flex items-center justify-between">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Uber Eats</span>
-                    <span class="text-xs font-black px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400">{{ count_ubereats }} ped.</span>
-                </div>
-                <h4 class="text-xl font-black text-white mt-1">${{ total_ubereats|intdot }}</h4>
-                <p class="text-xs text-slate-400 mt-1">Canal app integrado</p>
+            {% for plat in delivery_plataformas_resumen %}
+            <!-- Participación {{ plat.label }} -->
+            <div class="bg-slate-800/80 p-4 rounded-2xl border {% if plat.codigo == 'Delivery' %}da-card-propio{% else %}border-slate-700{% endif %}">
+                <div class="flex items-center justify-between gap-2"><span class="text-[11px] font-bold uppercase tracking-wider {% if plat.codigo == 'UberEats' %}text-emerald-300{% elif plat.codigo == 'PedidosYa' %}text-rose-400{% else %}da-text-sky{% endif %}">{{ plat.label }}</span><span class="text-xs font-black px-2 py-0.5 rounded {% if plat.codigo == 'UberEats' %}bg-emerald-500/20 text-emerald-400{% elif plat.codigo == 'PedidosYa' %}bg-rose-500/20 text-rose-400{% else %}da-badge-sky{% endif %}">{{ plat.pedidos }} ped.</span></div>
+                <h4 class="text-xl font-black text-white mt-1 da-tabular">${{ plat.total|intdot }}</h4>
+                <p class="text-xs text-slate-400 mt-1 da-tabular">{{ plat.porcentaje|floatformat:1 }}% · {{ plat.subtitulo }}</p>
             </div>
-
-            <!-- Participación Pedidos Ya -->
-            <div class="bg-slate-800/80 p-4 rounded-2xl border border-slate-700">
-                <div class="flex items-center justify-between">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-rose-400">Pedidos Ya</span>
-                    <span class="text-xs font-black px-2 py-0.5 rounded bg-rose-500/20 text-rose-400">{{ count_peya }} ped.</span>
-                </div>
-                <h4 class="text-xl font-black text-white mt-1">${{ total_peya|intdot }}</h4>
-                <p class="text-xs text-slate-400 mt-1">Canal app integrado</p>
-            </div>
+            {% endfor %}
         </div>
 
         <!-- Gráfico Evolución de Ventas Delivery -->
         <div class="bg-slate-800/90 p-5 rounded-2xl border border-slate-700">
-            <div class="flex items-center justify-between mb-3">
-                <h3 class="text-sm font-bold text-slate-200 flex items-center gap-2">
-                    <i data-lucide="trending-up" class="w-4 h-4 text-purple-400"></i>
-                    <span>Tendencia Diaria de Facturación Delivery ($)</span>
-                </h3>
-                <span class="text-xs text-slate-400">Uber Eats & Pedidos Ya</span>
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-3">
+                <h3 class="text-sm font-bold text-slate-200 flex items-center gap-2"><i data-lucide="trending-up" class="w-4 h-4 text-purple-400"></i><span>Tendencia Diaria de Delivery</span></h3>
+                <div class="flex flex-wrap items-center gap-2">
+                    <div role="group" aria-label="Vista de evolución delivery" class="da-dark-seg"><button type="button" class="da-dark-seg-btn delivery-view-btn da-btn-focus" data-delivery-view="plataformas" aria-pressed="true">Por plataforma</button><button type="button" class="da-dark-seg-btn delivery-view-btn da-btn-focus" data-delivery-view="total" aria-pressed="false">Total</button></div>
+                    <div role="group" aria-label="Métrica de evolución delivery" class="da-dark-seg"><button type="button" class="da-dark-seg-btn delivery-metric-btn da-btn-focus" data-delivery-metric="totales" aria-pressed="true">$ CLP</button><button type="button" class="da-dark-seg-btn delivery-metric-btn da-btn-focus" data-delivery-metric="pedidos" aria-pressed="false">Pedidos</button></div>
+                </div>
             </div>
-            <div class="h-60">
-                <canvas id="chartDeliveryTiempo"></canvas>
+            <div id="delivery-platform-pills" class="flex flex-wrap items-center gap-2 mb-3" role="group" aria-label="Filtrar plataforma de delivery">
+                <button type="button" class="da-pill delivery-filter-btn da-btn-focus" data-delivery-filter="todas" aria-pressed="true">Todas</button>
+                {% for plat in delivery_plataformas_resumen %}
+                <button type="button" class="da-pill delivery-filter-btn da-btn-focus" data-delivery-filter="{{ plat.codigo }}" aria-pressed="false" style="--da-pill-color:{{ plat.color }};"><span class="da-dot" style="background:{{ plat.color }};" aria-hidden="true"></span><span>{{ plat.label }}</span></button>
+                {% endfor %}
             </div>
+            {% if total_delivery_pedidos > 0 %}
+            <div class="h-64"><canvas id="chartDeliveryTiempo"></canvas></div>
+            {% else %}
+            <p class="py-10 text-center text-sm text-slate-400">No hay ventas de delivery en el rango seleccionado.</p>
+            {% endif %}
+            {% if count_delivery_propio > 0 %}<p class="text-xs text-slate-400 mt-3">Delivery Propio incluye despacho propio y registros históricos sin etiqueta de app.</p>{% endif %}
         </div>
-    </div>
+        </div>
+    </section>
 
     <!-- SECCIÓN DE GRÁFICOS GENERALES -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         <!-- Gráfico 1: Ingresos Diarios Generales -->
-        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <i data-lucide="dollar-sign" class="w-4 h-4 text-emerald-600"></i>
-                    <span>Evolución Total de Ingresos ($)</span>
-                </h2>
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 da-module" data-module-id="evolucion-ingresos" data-collapsed="false">
+            <div class="da-module-head flex items-center justify-between mb-4">
+                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0 flex-1"><button type="button" class="da-module-toggle" data-module-toggle="evolucion-ingresos" aria-expanded="true" aria-controls="panel-evolucion-ingresos"><span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span><i data-lucide="dollar-sign" class="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true"></i><span>Evolución Total de Ingresos ($)</span></button></h2>
                 <span class="text-xs text-slate-400">Todos los canales</span>
             </div>
+            <div id="panel-evolucion-ingresos" class="da-module-body">
             <div class="h-64">
                 <canvas id="chartIngresos"></canvas>
+            </div>
             </div>
         </div>
 
         <!-- Gráfico 2: Pedidos por Hora (Peak Hours) -->
-        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <i data-lucide="clock-4" class="w-4 h-4 text-amber-600"></i>
-                    <span>Concentración por Horas Punta</span>
-                </h2>
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 da-module" data-module-id="horas-punta" data-collapsed="false">
+            <div class="da-module-head flex items-center justify-between mb-4">
+                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0 flex-1"><button type="button" class="da-module-toggle" data-module-toggle="horas-punta" aria-expanded="true" aria-controls="panel-horas-punta"><span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span><i data-lucide="clock-4" class="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true"></i><span>Concentración por Horas Punta</span></button></h2>
                 <span class="text-xs text-slate-400">00:00 a 23:00 hrs</span>
             </div>
+            <div id="panel-horas-punta" class="da-module-body">
             <div class="h-64">
                 <canvas id="chartHoras"></canvas>
+            </div>
             </div>
         </div>
 
         <!-- Gráfico 3: Top Platos Vendidos -->
-        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <i data-lucide="utensils" class="w-4 h-4 text-indigo-600"></i>
-                    <span>Top Platos Más Vendidos</span>
-                </h2>
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 da-module" data-module-id="top-platos" data-collapsed="false">
+            <div class="da-module-head flex items-center justify-between mb-4">
+                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0 flex-1"><button type="button" class="da-module-toggle" data-module-toggle="top-platos" aria-expanded="true" aria-controls="panel-top-platos"><span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span><i data-lucide="utensils" class="w-4 h-4 text-indigo-600 shrink-0" aria-hidden="true"></i><span>Top Platos Más Vendidos</span></button></h2>
                 <span class="text-xs text-slate-400">Unidades</span>
             </div>
+            <div id="panel-top-platos" class="da-module-body">
             <div class="h-64">
                 <canvas id="chartPlatos"></canvas>
+            </div>
             </div>
         </div>
 
         <!-- Gráficos 4 & 5: Canales y Formas de Pago -->
-        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 da-module" data-module-id="pagos-canales" data-collapsed="false">
+            <div class="da-module-head flex items-center justify-between gap-2 mb-4">
+                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2 min-w-0 flex-1"><button type="button" class="da-module-toggle" data-module-toggle="pagos-canales" aria-expanded="true" aria-controls="panel-pagos-canales"><span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span><i data-lucide="credit-card" class="w-4 h-4 text-sky-600 shrink-0" aria-hidden="true"></i><span>Métodos de Pago y Canales</span></button></h2>
+            </div>
+            <div id="panel-pagos-canales" class="da-module-body">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
                 <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
-                    <h2 class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    <h3 class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                         <i data-lucide="credit-card" class="w-4 h-4 text-sky-600"></i>
                         <span>Métodos de Pago</span>
-                    </h2>
+                    </h3>
                     <div role="group" aria-label="Métrica del gráfico de métodos de pago" class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                         <button type="button" class="chart-mode-btn px-2 py-1 rounded-md text-[11px] font-bold transition bg-white text-sky-700 shadow-sm"
                                 data-chart-target="chartPagos" data-chart-mode="clp" aria-pressed="true">$ CLP</button>
@@ -484,10 +500,10 @@
             </div>
             <div>
                 <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
-                    <h2 class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    <h3 class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                         <i data-lucide="truck" class="w-4 h-4 text-amber-600"></i>
                         <span>Distribución de Canales</span>
-                    </h2>
+                    </h3>
                     <div role="group" aria-label="Métrica del gráfico de canales de venta" class="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                         <button type="button" class="chart-mode-btn px-2 py-1 rounded-md text-[11px] font-bold transition bg-white text-amber-700 shadow-sm"
                                 data-chart-target="chartCanales" data-chart-mode="clp" aria-pressed="true">$ CLP</button>
@@ -499,21 +515,200 @@
                     <canvas id="chartCanales"></canvas>
                 </div>
             </div>
+            </div>
+            </div>
         </div>
     </div>
 
-    <!-- SECCIÓN: DESGLOSE DETALLADO DE VENTAS POR ÍTEM -->
-    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/50">
-            <div class="flex items-center gap-2">
-                <i data-lucide="list" class="w-5 h-5 text-indigo-500"></i>
-                <div>
-                    <h2 class="text-lg font-black text-slate-900">Desglose Detallado de Ventas por Ítem</h2>
-                    <p class="text-xs text-slate-500">Audita el rendimiento de toda la carta en el rango seleccionado.</p>
+    <!-- SECCIÓN: COMPARATIVA INTERANUAL (AÑO VS AÑO) -->
+    <section id="comparativa-anual" class="da-module-band bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden" data-module-id="comparativa-anual" data-collapsed="false">
+        <div class="da-module-head px-6 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/50">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+                <h2 class="text-lg font-black text-slate-900 min-w-0 flex-1">
+                    <button type="button" class="da-module-toggle" data-module-toggle="comparativa-anual" aria-expanded="true" aria-controls="panel-comparativa-anual">
+                        <span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span>
+                        <i data-lucide="bar-chart-2" class="w-5 h-5 text-sky-600 shrink-0" aria-hidden="true"></i>
+                        <span class="min-w-0">
+                            <span class="block">Comparativa Interanual (Año vs Año)</span>
+                            <span class="block text-xs text-slate-500" style="font-weight:400">Contrasta la evolución mensual y acumulada entre dos años.</span>
+                        </span>
+                    </button>
+                </h2>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap">
+                <span class="da-collapsed-hint text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">{{ comparativa_anual.anio_a }} vs {{ comparativa_anual.anio_b }}</span>
+                <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">Independiente del rango superior</span>
+            </div>
+        </div>
+        <div id="panel-comparativa-anual" class="da-module-body">
+            <form method="get" action="#comparativa-anual" class="px-6 py-4 border-b border-slate-200 bg-white flex flex-wrap items-center gap-3">
+                <input type="hidden" name="fecha_inicio" value="{{ fecha_inicio }}">
+                <input type="hidden" name="fecha_fin" value="{{ fecha_fin }}">
+                <div class="flex items-center gap-2">
+                    <label for="yoy-anio-a" class="text-xs font-bold text-slate-600">Año base:</label>
+                    <select id="yoy-anio-a" name="anio_a" class="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-sky-500">
+                        {% for anio in comparativa_anual.anios_opciones %}
+                        <option value="{{ anio }}"{% if anio == comparativa_anual.anio_a %} selected{% endif %}>{{ anio }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label for="yoy-anio-b" class="text-xs font-bold text-slate-600">Año comparado:</label>
+                    <select id="yoy-anio-b" name="anio_b" class="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-sky-500">
+                        {% for anio in comparativa_anual.anios_opciones %}
+                        <option value="{{ anio }}"{% if anio == comparativa_anual.anio_b %} selected{% endif %}>{{ anio }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="flex items-center gap-2">
+                    <label for="yoy-canal" class="text-xs font-bold text-slate-600">Canal:</label>
+                    <select id="yoy-canal" name="yoy_canal" class="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 focus:ring-2 focus:ring-sky-500">
+                        {% for code, label in comparativa_anual.canales_opciones %}
+                        <option value="{{ code }}"{% if code == comparativa_anual.canal %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button type="submit" class="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-bold shadow-sm">Comparar</button>
+            </form>
+            {% if comparativa_anual.mismo_anio or comparativa_anual.solo_un_anio and comparativa_anual.tiene_datos %}
+            <div class="px-6 pt-4 space-y-2">
+                {% if comparativa_anual.mismo_anio %}
+                <p class="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">Estás comparando el mismo año ({{ comparativa_anual.anio_a }}). Selecciona dos años distintos para ver variaciones.</p>
+                {% endif %}
+                {% if comparativa_anual.solo_un_anio and comparativa_anual.tiene_datos %}
+                <p class="text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2">Solo existen ventas completadas en {{ comparativa_anual.anios_con_datos.0 }}; el otro año se muestra en $0 hasta contar con histórico.</p>
+                {% endif %}
+            </div>
+            {% endif %}
+            {% if not comparativa_anual.tiene_datos %}
+            <div class="p-6">
+                <div class="rounded-2xl border border-slate-200 bg-slate-50 px-6 py-10 text-center text-sm text-slate-500">No hay ventas completadas registradas para comparar en los años y canal seleccionados.</div>
+            </div>
+            {% else %}
+            <div class="p-6 space-y-6">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="da-card-yoy-b p-4 rounded-2xl shadow-md">
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="text-xs font-bold uppercase tracking-wider text-white">Total {{ comparativa_anual.anio_b }}</p>
+                            {% if comparativa_anual.resumen_b.es_en_curso %}<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-white text-sky-700">En curso</span>{% endif %}
+                        </div>
+                        <p class="mt-2 text-2xl font-black da-tabular">${{ comparativa_anual.resumen_b.total|intdot }}</p>
+                        <p class="mt-1 text-xs da-yoy-sub">{{ comparativa_anual.resumen_b.pedidos }} ped. · Ticket ${{ comparativa_anual.resumen_b.ticket_promedio|intdot }}</p>
+                    </div>
+                    <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Total {{ comparativa_anual.anio_a }}</p>
+                        <p class="mt-2 text-2xl font-black text-slate-900 da-tabular">${{ comparativa_anual.resumen_a.total|intdot }}</p>
+                        <p class="mt-1 text-xs text-slate-500">{{ comparativa_anual.resumen_a.pedidos }} ped. · Ticket ${{ comparativa_anual.resumen_a.ticket_promedio|intdot }}</p>
+                    </div>
+                    <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Variación {{ comparativa_anual.anio_b }} vs {{ comparativa_anual.anio_a }}</p>
+                        <p class="mt-2 text-2xl font-black da-tabular {% if comparativa_anual.variacion_total.tendencia == 'up' %}text-emerald-600{% elif comparativa_anual.variacion_total.tendencia == 'down' %}text-rose-600{% else %}text-slate-900{% endif %}">{% with v=comparativa_anual.variacion_total.diferencia %}{% if v > 0 %}+${{ v|intdot }}{% elif v < 0 %}-${{ v|intdot|cut:"-" }}{% else %}$0{% endif %}{% endwith %}</p>
+                        <div class="mt-1 flex items-center gap-2 flex-wrap">
+                            <span class="text-xs font-bold px-2 py-0.5 rounded-full da-tabular {% if comparativa_anual.variacion_total.porcentaje is None %}bg-slate-100 text-slate-500{% elif comparativa_anual.variacion_total.tendencia == 'up' %}bg-emerald-100 text-emerald-700{% elif comparativa_anual.variacion_total.tendencia == 'down' %}bg-rose-100 text-rose-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if comparativa_anual.variacion_total.porcentaje is None %}N/A{% else %}{% if comparativa_anual.variacion_total.porcentaje > 0 %}+{% endif %}{{ comparativa_anual.variacion_total.porcentaje|floatformat:1 }}%{% endif %}</span>
+                            <span class="text-xs text-slate-500 da-tabular">{% with dp=comparativa_anual.variacion_pedidos.diferencia %}{% if dp > 0 %}+{{ dp }} ped.{% elif dp < 0 %}{{ dp }} ped.{% else %}0 ped.{% endif %}{% endwith %}</span>
+                        </div>
+                    </div>
+                    {% if comparativa_anual.ytd.activo %}
+                    <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Mismo corte (al {{ comparativa_anual.ytd.corte_display }})</p>
+                        <p class="mt-2 text-2xl font-black da-tabular {% if comparativa_anual.ytd.variacion_total.tendencia == 'up' %}text-emerald-600{% elif comparativa_anual.ytd.variacion_total.tendencia == 'down' %}text-rose-600{% else %}text-slate-900{% endif %}">{% with v=comparativa_anual.ytd.variacion_total.diferencia %}{% if v > 0 %}+${{ v|intdot }}{% elif v < 0 %}-${{ v|intdot|cut:"-" }}{% else %}$0{% endif %}{% endwith %}</p>
+                        <div class="mt-1 flex items-center gap-2 flex-wrap">
+                            <span class="text-xs font-bold px-2 py-0.5 rounded-full da-tabular {% if comparativa_anual.ytd.variacion_total.porcentaje is None %}bg-slate-100 text-slate-500{% elif comparativa_anual.ytd.variacion_total.tendencia == 'up' %}bg-emerald-100 text-emerald-700{% elif comparativa_anual.ytd.variacion_total.tendencia == 'down' %}bg-rose-100 text-rose-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if comparativa_anual.ytd.variacion_total.porcentaje is None %}N/A{% else %}{% if comparativa_anual.ytd.variacion_total.porcentaje > 0 %}+{% endif %}{{ comparativa_anual.ytd.variacion_total.porcentaje|floatformat:1 }}%{% endif %}</span>
+                            <span class="text-xs text-slate-500 da-tabular">${{ comparativa_anual.ytd.total_b|intdot }} vs ${{ comparativa_anual.ytd.total_a|intdot }}</span>
+                        </div>
+                    </div>
+                    {% else %}
+                    <div class="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+                        <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Mejor mes {{ comparativa_anual.anio_b }}</p>
+                        {% if comparativa_anual.mejor_mes_b %}
+                        <p class="mt-2 text-2xl font-black text-slate-900">{{ comparativa_anual.mejor_mes_b.nombre }}</p>
+                        <p class="mt-1 text-xs text-slate-500 da-tabular">${{ comparativa_anual.mejor_mes_b.total_b|intdot }} · Ticket prom. ${{ comparativa_anual.resumen_b.ticket_promedio|intdot }}</p>
+                        {% else %}
+                        <p class="mt-2 text-2xl font-black text-slate-900">—</p>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                </div>
+
+                <div class="border border-slate-200 rounded-2xl p-4">
+                    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-4">
+                        <h3 class="text-sm font-bold text-slate-900">Evolución {{ comparativa_anual.anio_a }} vs {{ comparativa_anual.anio_b }} · {{ comparativa_anual.canal_label }}</h3>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <div role="group" aria-label="Métrica de comparativa anual" class="bg-slate-100 border border-slate-200 rounded-lg p-0.5 inline-flex">
+                                <button type="button" class="yoy-metric-btn da-seg-light-btn da-btn-focus px-2 py-1 rounded-md text-[11px] font-bold text-slate-500" data-yoy-metric="clp" aria-pressed="true">$ CLP</button>
+                                <button type="button" class="yoy-metric-btn da-seg-light-btn da-btn-focus px-2 py-1 rounded-md text-[11px] font-bold text-slate-500" data-yoy-metric="pedidos" aria-pressed="false">Pedidos</button>
+                                <button type="button" class="yoy-metric-btn da-seg-light-btn da-btn-focus px-2 py-1 rounded-md text-[11px] font-bold text-slate-500" data-yoy-metric="ticket" aria-pressed="false">Ticket Prom.</button>
+                            </div>
+                            <div role="group" aria-label="Modo de comparativa anual" class="bg-slate-100 border border-slate-200 rounded-lg p-0.5 inline-flex">
+                                <button type="button" class="yoy-mode-btn da-seg-light-btn da-btn-focus px-2 py-1 rounded-md text-[11px] font-bold text-slate-500" data-yoy-mode="mensual" aria-pressed="true">Mensual</button>
+                                <button type="button" class="yoy-mode-btn da-seg-light-btn da-btn-focus px-2 py-1 rounded-md text-[11px] font-bold text-slate-500" data-yoy-mode="acumulado" aria-pressed="false">Acumulado</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="da-chart-h-lg"><canvas id="chartYoYEvolucion"></canvas></div>
+                </div>
+
+                <div class="border border-slate-200 rounded-2xl p-4">
+                    <div class="flex items-center justify-between gap-2 mb-3 flex-wrap">
+                        <h3 class="text-sm font-bold text-slate-900">Diferencia Mensual ({{ comparativa_anual.anio_b }} − {{ comparativa_anual.anio_a }})</h3>
+                        <span id="yoy-diff-subtitle" class="text-xs text-slate-400">Mensual · $ CLP</span>
+                    </div>
+                    <div class="da-chart-h-sm"><canvas id="chartYoYDiferencia"></canvas></div>
+                </div>
+
+                <h3 id="titulo-comparativa-mensual" class="da-sr-only">Comparativa mensual {{ comparativa_anual.anio_a }} vs {{ comparativa_anual.anio_b }}</h3>
+                <div tabindex="0" role="region" aria-labelledby="titulo-comparativa-mensual" class="overflow-x-auto max-h-96 overflow-y-auto border border-slate-200 rounded-2xl">
+                    <table class="w-full text-left border-collapse">
+                        <caption class="da-sr-only">Detalle mensual comparado entre {{ comparativa_anual.anio_a }} y {{ comparativa_anual.anio_b }}</caption>
+                        <thead class="sticky top-0 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                            <tr>
+                                <th scope="col" class="py-3 px-4">Mes</th>
+                                <th scope="col" class="py-3 px-4 text-right">{{ comparativa_anual.anio_a }} ($)</th>
+                                <th scope="col" class="py-3 px-4 text-right">{{ comparativa_anual.anio_a }} (ped.)</th>
+                                <th scope="col" class="py-3 px-4 text-right">{{ comparativa_anual.anio_b }} ($)</th>
+                                <th scope="col" class="py-3 px-4 text-right">{{ comparativa_anual.anio_b }} (ped.)</th>
+                                <th scope="col" class="py-3 px-4 text-right">Diferencia ($)</th>
+                                <th scope="col" class="py-3 px-4 text-right">Var. %</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 text-sm">
+                            {% for m in comparativa_anual.meses %}
+                            <tr>
+                                <td class="py-2 px-4 font-semibold text-slate-900 whitespace-nowrap">{{ m.nombre }}{% if m.en_curso_a or m.en_curso_b %} <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-sky-600 text-white">En curso</span>{% endif %}</td>
+                                <td class="py-2 px-4 text-right da-tabular whitespace-nowrap text-slate-700">{% if m.futuro_a %}—{% else %}${{ m.total_a|intdot }}{% endif %}</td>
+                                <td class="py-2 px-4 text-right da-tabular whitespace-nowrap text-slate-600">{% if m.futuro_a %}—{% else %}{{ m.pedidos_a }}{% endif %}</td>
+                                <td class="py-2 px-4 text-right da-tabular whitespace-nowrap text-slate-700">{% if m.futuro_b %}—{% else %}${{ m.total_b|intdot }}{% endif %}</td>
+                                <td class="py-2 px-4 text-right da-tabular whitespace-nowrap text-slate-600">{% if m.futuro_b %}—{% else %}{{ m.pedidos_b }}{% endif %}</td>
+                                <td class="py-2 px-4 text-right da-tabular whitespace-nowrap {% if not m.variacion %}text-slate-400{% elif m.variacion.tendencia == 'up' %}text-emerald-700{% elif m.variacion.tendencia == 'down' %}text-rose-700{% else %}text-slate-500{% endif %}">{% if not m.variacion %}—{% else %}{% with v=m.variacion.diferencia %}{% if v > 0 %}+${{ v|intdot }}{% elif v < 0 %}-${{ v|intdot|cut:"-" }}{% else %}$0{% endif %}{% endwith %}{% endif %}</td>
+                                <td class="py-2 px-4 text-right da-tabular whitespace-nowrap {% if not m.variacion %}text-slate-400{% elif m.variacion.tendencia == 'up' %}text-emerald-700{% elif m.variacion.tendencia == 'down' %}text-rose-700{% else %}text-slate-500{% endif %}">{% if not m.variacion %}—{% elif m.variacion.porcentaje is not None %}{% if m.variacion.porcentaje > 0 %}+{% endif %}{{ m.variacion.porcentaje|floatformat:1 }}%{% else %}N/A{% endif %}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                        <tfoot class="bg-slate-50 border-t border-slate-200 font-bold text-slate-900">
+                            <tr>
+                                <td class="py-3 px-4">Total Anual</td>
+                                <td class="py-3 px-4 text-right da-tabular whitespace-nowrap">${{ comparativa_anual.resumen_a.total|intdot }}</td>
+                                <td class="py-3 px-4 text-right da-tabular whitespace-nowrap">{{ comparativa_anual.resumen_a.pedidos }}</td>
+                                <td class="py-3 px-4 text-right da-tabular whitespace-nowrap">${{ comparativa_anual.resumen_b.total|intdot }}</td>
+                                <td class="py-3 px-4 text-right da-tabular whitespace-nowrap">{{ comparativa_anual.resumen_b.pedidos }}</td>
+                                <td class="py-3 px-4 text-right da-tabular whitespace-nowrap {% if comparativa_anual.variacion_total.tendencia == 'up' %}text-emerald-700{% elif comparativa_anual.variacion_total.tendencia == 'down' %}text-rose-700{% else %}text-slate-500{% endif %}">{% with v=comparativa_anual.variacion_total.diferencia %}{% if v > 0 %}+${{ v|intdot }}{% elif v < 0 %}-${{ v|intdot|cut:"-" }}{% else %}$0{% endif %}{% endwith %}</td>
+                                <td class="py-3 px-4 text-right da-tabular whitespace-nowrap {% if comparativa_anual.variacion_total.tendencia == 'up' %}text-emerald-700{% elif comparativa_anual.variacion_total.tendencia == 'down' %}text-rose-700{% else %}text-slate-500{% endif %}">{% if comparativa_anual.variacion_total.porcentaje is not None %}{% if comparativa_anual.variacion_total.porcentaje > 0 %}+{% endif %}{{ comparativa_anual.variacion_total.porcentaje|floatformat:1 }}%{% else %}N/A{% endif %}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
                 </div>
             </div>
+            {% endif %}
+        </div>
+    </section>
+
+    <!-- SECCIÓN: DESGLOSE DETALLADO DE VENTAS POR ÍTEM -->
+    <section id="ventas-por-item" class="da-module-band bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden" data-module-id="ventas-por-item" data-collapsed="false">
+        <div class="da-module-head px-6 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-slate-50/50">
+            <div class="flex items-center gap-2 min-w-0 flex-1"><h2 class="text-lg font-black text-slate-900 min-w-0 flex-1"><button type="button" class="da-module-toggle" data-module-toggle="ventas-por-item" aria-expanded="true" aria-controls="panel-ventas-por-item"><span class="da-chevron" aria-hidden="true"><i data-lucide="chevron-down" class="w-4 h-4"></i></span><i data-lucide="list" class="w-5 h-5 text-indigo-500 shrink-0" aria-hidden="true"></i><span class="min-w-0"><span class="block">Desglose Detallado de Ventas por Ítem</span><span class="block text-xs text-slate-500" style="font-weight:400">Audita el rendimiento de toda la carta en el rango seleccionado.</span></span></button></h2></div>
             <span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700">{{ ventas_por_item|length }} ítems</span>
         </div>
+        <div id="panel-ventas-por-item" class="da-module-body">
 
         <!-- Buscador y filtro por categoría -->
         <div class="px-6 py-4 border-b border-slate-200 bg-white flex flex-col md:flex-row md:items-center gap-3">
@@ -564,7 +759,8 @@
                 </tbody>
             </table>
         </div>
-    </div>
+        </div>
+    </section>
 </div>
 
 <!-- Chart.js (self-hosted, pinned) -->
@@ -586,6 +782,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const deliveryTiempoLabels = {{ delivery_tiempo_labels|safe }};
     const deliveryTiempoData = {{ delivery_tiempo_data|safe }};
+    const deliveryPlataformas = {{ delivery_plataformas_json|safe }};
 
     // Totales CLP del período por método de pago y por canal de venta.
     const pagosTotales = {{ pagos_totales_json|safe }};
@@ -610,51 +807,62 @@ document.addEventListener("DOMContentLoaded", () => {
     // Registro de gráficos doughnut con doble dataset (CLP / Pedidos) y modo deseado.
     const doughnutRegistry = {};
     const doughnutModes = { chartPagos: 'clp', chartCanales: 'clp' };
+    const chartInstances = {};
 
     // Chart.js sin animaciones y a 1x: menos trabajo de GPU/CPU en analítica densa.
     Chart.defaults.animation = false;
     Chart.defaults.devicePixelRatio = 1;
 
-    // 0. Gráfico Evolución Delivery (Line)
+    const deliveryState = { view: 'plataformas', metric: 'totales', filter: 'todas' };
+    const getDeliveryLabels = () => { const dp = deliveryPlataformas || {}; return dp.labels || deliveryTiempoLabels || []; };
+    const buildDeliveryDatasets = () => {
+        const dp = deliveryPlataformas || {}, labels = getDeliveryLabels(), seriesAll = (dp.series || []).slice(), pedidosMode = deliveryState.metric === 'pedidos';
+        if (deliveryState.view === 'total') {
+            const total = dp.total || {};
+            return [{ label: pedidosMode ? 'Total Delivery (pedidos)' : 'Total Delivery ($)', data: pedidosMode ? (total.pedidos || []) : (total.totales || []), borderColor: total.color || '#a855f7', backgroundColor: 'rgba(168, 85, 247, 0.2)', fill: true, tension: 0.25, borderWidth: 2, pointRadius: labels.length > 35 ? 1 : 3, pointHoverRadius: 5, _serieCodigo: 'total', _totales: total.totales || [], _pedidos: total.pedidos || [] }];
+        }
+        const anyWithOrders = seriesAll.some((s) => Number(s.total_pedidos) > 0);
+        const selected = deliveryState.filter === 'todas' ? seriesAll : seriesAll.filter((s) => s.codigo === deliveryState.filter);
+        return selected.map((s) => ({ label: s.label, data: pedidosMode ? (s.pedidos || []) : (s.totales || []), borderColor: s.color, backgroundColor: s.color, fill: false, tension: 0.25, borderWidth: 2, pointRadius: labels.length > 35 ? 1 : 3, pointHoverRadius: 5, hidden: deliveryState.filter === 'todas' && anyWithOrders && Number(s.total_pedidos) === 0, _serieCodigo: s.codigo, _totales: s.totales || [], _pedidos: s.pedidos || [] }));
+    };
+    // 0. Gráfico Evolución Delivery (Line por plataforma / total, CLP / pedidos)
     const initDelivery = () => {
-        const ctxDelivery = document.getElementById('chartDeliveryTiempo');
-        if (!ctxDelivery || deliveryTiempoLabels.length === 0) return;
-        new Chart(ctxDelivery, {
-            type: 'line',
-            data: {
-                labels: deliveryTiempoLabels,
-                datasets: [{
-                    label: 'Ventas Delivery ($)',
-                    data: deliveryTiempoData,
-                    borderColor: '#a855f7',
-                    backgroundColor: 'rgba(168, 85, 247, 0.2)',
-                    fill: true,
-                    tension: 0.3,
-                    borderWidth: 2,
-                    pointBackgroundColor: '#c084fc'
-                }]
-            },
+        const ctxDelivery = document.getElementById('chartDeliveryTiempo'), labels = getDeliveryLabels();
+        if (!ctxDelivery || labels.length === 0) return;
+        const showLegend = deliveryState.view === 'plataformas' && deliveryState.filter === 'todas';
+        const yTicks = { color: '#94a3b8', precision: deliveryState.metric === 'pedidos' ? 0 : undefined, callback: (v) => deliveryState.metric === 'pedidos' ? v : formatCLP(v) };
+        const chart = new Chart(ctxDelivery, {
+            type: 'line', data: { labels: labels, datasets: buildDeliveryDatasets() },
             options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                    x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148, 163, 184, 0.1)' } },
-                    y: {
-                        beginAtZero: true,
-                        ticks: { color: '#94a3b8', callback: v => '$' + v.toLocaleString() },
-                        grid: { color: 'rgba(148, 163, 184, 0.1)' }
-                    }
-                }
+                responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { display: showLegend, labels: { color: '#cbd5e1', usePointStyle: true, boxWidth: 8 } },
+                    tooltip: { callbacks: {
+                        label: (context) => {
+                            const ds = context.dataset || {}, idx = context.dataIndex, dayClp = Number((ds._totales || [])[idx] || 0), dayPed = Number((ds._pedidos || [])[idx] || 0);
+                            const dayTotal = (deliveryPlataformas && deliveryPlataformas.total) || {}, nombre = ds.label || '', isPed = deliveryState.metric === 'pedidos';
+                            const totalDia = Number(((isPed ? dayTotal.pedidos : dayTotal.totales) || [])[idx] || 0), dayVal = isPed ? dayPed : dayClp;
+                            const pct = totalDia > 0 ? (dayVal / totalDia) * 100 : 0, pctTxt = '(' + pct.toFixed(1).replace('.', ',') + '%)';
+                            return isPed ? nombre + ': ' + dayPed + ' ped. ' + pctTxt + ' · ' + formatCLP(dayClp) : nombre + ': ' + formatCLP(dayClp) + ' ' + pctTxt + ' · ' + dayPed + ' ped.';
+                        },
+                        afterBody: (items) => {
+                            if (deliveryState.view !== 'plataformas' || !items || items.length <= 1) return '';
+                            const idx = items[0].dataIndex, dayTotal = (deliveryPlataformas && deliveryPlataformas.total) || {};
+                            return 'Total día: ' + formatCLP(Number((dayTotal.totales || [])[idx] || 0)) + ' · ' + Number((dayTotal.pedidos || [])[idx] || 0) + ' ped.';
+                        }
+                    } }
+                },
+                scales: { x: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148, 163, 184, 0.1)' } }, y: { beginAtZero: true, ticks: yTicks, grid: { color: 'rgba(148, 163, 184, 0.1)' } } }
             }
         });
+        chartInstances.chartDeliveryTiempo = chart;
     };
 
     // 1. Gráfico Ingresos Diarios Totales
     const initIngresos = () => {
         const ctxIngresos = document.getElementById('chartIngresos');
         if (!ctxIngresos || ingresosLabels.length === 0) return;
-        new Chart(ctxIngresos, {
+        chartInstances.chartIngresos = new Chart(ctxIngresos, {
             type: 'line',
             data: {
                 labels: ingresosLabels,
@@ -687,7 +895,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const initHoras = () => {
         const ctxHoras = document.getElementById('chartHoras');
         if (!ctxHoras) return;
-        new Chart(ctxHoras, {
+        chartInstances.chartHoras = new Chart(ctxHoras, {
             type: 'bar',
             data: {
                 labels: horasLabels,
@@ -711,7 +919,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const initPlatos = () => {
         const ctxPlatos = document.getElementById('chartPlatos');
         if (!ctxPlatos) return;
-        new Chart(ctxPlatos, {
+        chartInstances.chartPlatos = new Chart(ctxPlatos, {
             type: 'bar',
             data: {
                 labels: platosLabels,
@@ -772,6 +980,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
             }
         });
+        chartInstances.chartPagos = doughnutRegistry.chartPagos;
     };
 
     // 5. Gráfico Canales de Venta (Doughnut con toggle CLP / Pedidos)
@@ -814,6 +1023,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
             }
         });
+        chartInstances.chartCanales = doughnutRegistry.chartCanales;
     };
 
     // Datasets alternativos por gráfico doughnut.
@@ -865,38 +1075,271 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     });
 
-    // Inicialización diferida: solo se construye el chart cuando su canvas se acerca al viewport.
-    const lazyCharts = [
-        ['chartDeliveryTiempo', initDelivery],
-        ['chartIngresos', initIngresos],
-        ['chartHoras', initHoras],
-        ['chartPlatos', initPlatos],
-        ['chartPagos', initPagos],
-        ['chartCanales', initCanales],
-    ];
+    // Controles de evolución delivery (vista, métrica y filtro por plataforma).
+    const syncDeliveryControls = () => {
+        document.querySelectorAll('.delivery-view-btn').forEach((b) => b.setAttribute('aria-pressed', b.getAttribute('data-delivery-view') === deliveryState.view ? 'true' : 'false'));
+        document.querySelectorAll('.delivery-metric-btn').forEach((b) => b.setAttribute('aria-pressed', b.getAttribute('data-delivery-metric') === deliveryState.metric ? 'true' : 'false'));
+        document.querySelectorAll('.delivery-filter-btn').forEach((b) => b.setAttribute('aria-pressed', b.getAttribute('data-delivery-filter') === deliveryState.filter ? 'true' : 'false'));
+        const pills = document.getElementById('delivery-platform-pills'); if (pills) pills.style.display = deliveryState.view === 'total' ? 'none' : '';
+    };
+    const refreshDelivery = () => {
+        syncDeliveryControls();
+        const chart = chartInstances.chartDeliveryTiempo; if (!chart) return;
+        chart.data.labels = getDeliveryLabels(); chart.data.datasets = buildDeliveryDatasets();
+        const legend = chart.options.plugins && chart.options.plugins.legend; if (legend) legend.display = deliveryState.view === 'plataformas' && deliveryState.filter === 'todas';
+        const yAxis = chart.options.scales && chart.options.scales.y; if (yAxis && yAxis.ticks) yAxis.ticks.precision = deliveryState.metric === 'pedidos' ? 0 : undefined;
+        chart.update();
+    };
+    document.querySelectorAll('.delivery-view-btn').forEach((btn) => btn.addEventListener('click', () => { deliveryState.view = btn.getAttribute('data-delivery-view') || 'plataformas'; refreshDelivery(); }));
+    document.querySelectorAll('.delivery-metric-btn').forEach((btn) => btn.addEventListener('click', () => { deliveryState.metric = btn.getAttribute('data-delivery-metric') || 'totales'; refreshDelivery(); }));
+    document.querySelectorAll('.delivery-filter-btn').forEach((btn) => btn.addEventListener('click', () => { deliveryState.filter = btn.getAttribute('data-delivery-filter') || 'todas'; refreshDelivery(); }));
+    syncDeliveryControls();
 
-    if (typeof IntersectionObserver !== 'function') {
-        lazyCharts.forEach(([, init]) => init());
-        return;
-    }
-
-    const pending = new Map();
-    const observer = new IntersectionObserver((entries) => {
-        entries.forEach((entry) => {
-            if (!entry.isIntersecting) return;
-            const init = pending.get(entry.target);
-            pending.delete(entry.target);
-            observer.unobserve(entry.target);
-            if (init) init();
+    // Comparativa Interanual (Año vs Año)
+    const comparativaAnual = {{ comparativa_anual_json|safe }} || {};
+    const yoyState = { metric: 'clp', mode: 'mensual' };
+    const yoyMetricLabel = { clp: '$ CLP', pedidos: 'Pedidos', ticket: 'Ticket Prom.' };
+    const yoyModeLabel = { mensual: 'Mensual', acumulado: 'Acumulado' };
+    const yoyMesesLargos = () => (Array.isArray(comparativaAnual.meses_largos) ? comparativaAnual.meses_largos : []);
+    const getYoYSeries = () => {
+        const modo = (comparativaAnual && typeof comparativaAnual[yoyState.mode] === 'object' && comparativaAnual[yoyState.mode]) || {};
+        const serie = (modo && typeof modo[yoyState.metric] === 'object' && modo[yoyState.metric]) || {};
+        return { a: Array.isArray(serie.a) ? serie.a : [], b: Array.isArray(serie.b) ? serie.b : [] };
+    };
+    // null/undefined => '—'; pedidos sin decimales; resto CLP formateado.
+    const formatYoYVal = (val, metric) => {
+        if (val === null || typeof val === 'undefined') return '—';
+        if (metric === 'pedidos') return Math.round(Number(val)) + ' ped.';
+        return formatCLP(val);
+    };
+    const formatYoYDelta = (val, metric) => {
+        if (val === null || typeof val === 'undefined') return '—';
+        const numero = Number(val);
+        if (!isFinite(numero)) return '—';
+        const abs = Math.abs(numero);
+        const cuerpo = metric === 'pedidos' ? Math.round(abs) + ' ped.' : formatCLP(abs);
+        if (numero > 0) return '+' + cuerpo;
+        if (numero < 0) return '-' + cuerpo;
+        return cuerpo;
+    };
+    const yoyDiffValues = () => {
+        const series = getYoYSeries();
+        return series.a.map((va, i) => {
+            if (va === null || typeof va === 'undefined') return null;
+            const vb = series.b[i];
+            if (vb === null || typeof vb === 'undefined') return null;
+            return Number(vb) - Number(va);
         });
-    }, { rootMargin: '200px' });
-
-    lazyCharts.forEach(([id, init]) => {
-        const canvas = document.getElementById(id);
-        if (!canvas) return;
-        pending.set(canvas, init);
-        observer.observe(canvas);
+    };
+    const yoyBarColors = (diffs) => diffs.map((v) => (v === null ? '#cbd5e1' : (v >= 0 ? '#10b981' : '#f43f5e')));
+    const yoyYTicks = () => ({
+        color: '#94a3b8',
+        precision: yoyState.metric === 'pedidos' ? 0 : undefined,
+        callback: (v) => (yoyState.metric === 'pedidos' ? v : formatCLP(v))
     });
+    const yoyTooltipTitle = (items) => {
+        const idx = items && items.length ? items[0].dataIndex : -1;
+        return yoyMesesLargos()[idx] || String(idx + 1);
+    };
+    const initYoYEvolucion = () => {
+        const ctxYoYEvolucion = document.getElementById('chartYoYEvolucion');
+        if (!ctxYoYEvolucion) return;
+        const series = getYoYSeries();
+        chartInstances.chartYoYEvolucion = new Chart(ctxYoYEvolucion, {
+            type: 'line',
+            data: {
+                labels: Array.isArray(comparativaAnual.labels) ? comparativaAnual.labels : [],
+                datasets: [
+                    {
+                        label: String(comparativaAnual.anio_a), data: series.a,
+                        borderColor: '#64748b', borderDash: [6, 4], borderWidth: 2,
+                        spanGaps: false, tension: 0.25, pointRadius: 2, pointHoverRadius: 4
+                    },
+                    {
+                        label: String(comparativaAnual.anio_b), data: series.b,
+                        borderColor: '#0284c7', backgroundColor: 'rgba(2, 132, 199, 0.08)',
+                        borderWidth: 2.5, fill: true, spanGaps: false, tension: 0.25,
+                        pointRadius: 2, pointHoverRadius: 4
+                    }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { position: 'top' },
+                    tooltip: { callbacks: {
+                        title: yoyTooltipTitle,
+                        label: (context) => (context.dataset.label || '') + ': ' + formatYoYVal(context.raw, yoyState.metric),
+                        afterBody: (items) => {
+                            if (!items || !items.length) return '';
+                            const idx = items[0].dataIndex, series = getYoYSeries(), a = series.a[idx], b = series.b[idx];
+                            if (a === null || typeof a === 'undefined' || b === null || typeof b === 'undefined') return '';
+                            const pctTxt = Number(a) > 0 ? ((Number(b) - Number(a)) / Number(a) * 100).toFixed(1).replace('.', ',') + '%' : 'N/A';
+                            return 'Diferencia: ' + formatYoYDelta(Number(b) - Number(a), yoyState.metric) + ' (' + pctTxt + ')';
+                        }
+                    } }
+                },
+                scales: { y: { ticks: yoyYTicks() } }
+            }
+        });
+    };
+    const initYoYDiferencia = () => {
+        const ctxYoYDiferencia = document.getElementById('chartYoYDiferencia');
+        if (!ctxYoYDiferencia) return;
+        const diffs = yoyDiffValues();
+        chartInstances.chartYoYDiferencia = new Chart(ctxYoYDiferencia, {
+            type: 'bar',
+            data: {
+                labels: Array.isArray(comparativaAnual.labels) ? comparativaAnual.labels : [],
+                datasets: [{
+                    label: 'Diferencia', data: diffs,
+                    backgroundColor: yoyBarColors(diffs), borderRadius: 4
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: { callbacks: {
+                        title: yoyTooltipTitle,
+                        label: (context) => formatYoYDelta(context.raw, yoyState.metric)
+                    } }
+                },
+                scales: { y: { ticks: yoyYTicks() } }
+            }
+        });
+    };
+    const refreshYoY = () => {
+        document.querySelectorAll('.yoy-metric-btn').forEach((btn) => {
+            const active = btn.getAttribute('data-yoy-metric') === yoyState.metric;
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            btn.classList.toggle('text-slate-500', !active);
+        });
+        document.querySelectorAll('.yoy-mode-btn').forEach((btn) => {
+            const active = btn.getAttribute('data-yoy-mode') === yoyState.mode;
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            btn.classList.toggle('text-slate-500', !active);
+        });
+        const subtitle = document.getElementById('yoy-diff-subtitle');
+        if (subtitle) subtitle.textContent = yoyModeLabel[yoyState.mode] + ' · ' + yoyMetricLabel[yoyState.metric];
+        const lineChart = chartInstances.chartYoYEvolucion;
+        if (lineChart) {
+            const series = getYoYSeries();
+            lineChart.data.datasets[0].data = series.a;
+            lineChart.data.datasets[1].data = series.b;
+            lineChart.options.scales.y.ticks = yoyYTicks();
+            lineChart.update();
+        }
+        const barChart = chartInstances.chartYoYDiferencia;
+        if (barChart) {
+            const diffs = yoyDiffValues();
+            barChart.data.datasets[0].data = diffs;
+            barChart.data.datasets[0].backgroundColor = yoyBarColors(diffs);
+            barChart.options.scales.y.ticks = yoyYTicks();
+            barChart.update();
+        }
+    };
+    document.querySelectorAll('.yoy-metric-btn').forEach((btn) => btn.addEventListener('click', () => {
+        const metric = btn.getAttribute('data-yoy-metric');
+        if (!metric) return;
+        yoyState.metric = metric;
+        refreshYoY();
+    }));
+    document.querySelectorAll('.yoy-mode-btn').forEach((btn) => btn.addEventListener('click', () => {
+        const mode = btn.getAttribute('data-yoy-mode');
+        if (!mode) return;
+        yoyState.mode = mode;
+        refreshYoY();
+    }));
+
+    // Inicialización diferida: solo se construye el chart cuando su canvas se acerca al viewport.
+    const lazyCharts = [['chartDeliveryTiempo', initDelivery], ['chartIngresos', initIngresos], ['chartHoras', initHoras], ['chartPlatos', initPlatos], ['chartPagos', initPagos], ['chartCanales', initCanales], ['chartYoYEvolucion', initYoYEvolucion], ['chartYoYDiferencia', initYoYDiferencia]];
+    const pending = new Map();
+    let lazyObserver = null;
+    function revealChartsIn(container) {
+        if (!container) return;
+        container.querySelectorAll('canvas[id]').forEach((canvas) => {
+            if (isElementInHiddenPanel(canvas)) return;
+            const init = pending.get(canvas);
+            if (init) { pending.delete(canvas); if (lazyObserver) lazyObserver.unobserve(canvas); init(); }
+            else if (chartInstances[canvas.id] && typeof chartInstances[canvas.id].resize === 'function') chartInstances[canvas.id].resize();
+        });
+    }
+    // Módulos colapsables (estado por tenant en localStorage, find-in-page nativo).
+    const rootEl = document.getElementById('data-analisis-root');
+    const tenantKey = rootEl ? (rootEl.getAttribute('data-tenant-key') || 'default') : 'default';
+    const storageKey = 'mainch_da_collapsed_' + tenantKey;
+    const loadCollapsed = () => { try { const raw = window.localStorage.getItem(storageKey); if (!raw) return {}; const parsed = JSON.parse(raw); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}; return parsed; } catch (e) { return {}; } };
+    const saveCollapsed = (map) => { try { window.localStorage.setItem(storageKey, JSON.stringify(map)); } catch (e) {} };
+    const collapsedMap = loadCollapsed();
+    const supportsUntilFound = 'onbeforematch' in document;
+    const isElementInHiddenPanel = (el) => { const panel = el && el.closest ? el.closest('.da-module-body') : null; return !!(panel && panel.hasAttribute('hidden')); };
+    const syncToggleAll = () => {
+        const btn = document.getElementById('btn-toggle-all-modules'); if (!btn) return;
+        let allExpanded = true;
+        document.querySelectorAll('[data-module-id]').forEach((mod) => { if (mod.getAttribute('data-collapsed') === 'true') allExpanded = false; });
+        btn.setAttribute('aria-expanded', allExpanded ? 'true' : 'false');
+    };
+    const setModuleCollapsed = (moduleEl, collapsed, persist) => {
+        if (!moduleEl) return;
+        const moduleId = moduleEl.getAttribute('data-module-id'), btn = moduleEl.querySelector('[data-module-toggle]'), panel = moduleId ? document.getElementById('panel-' + moduleId) : null;
+        moduleEl.setAttribute('data-collapsed', collapsed ? 'true' : 'false');
+        if (btn) btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        if (panel) { if (collapsed) { if (supportsUntilFound) panel.setAttribute('hidden', 'until-found'); else panel.hidden = true; } else { panel.removeAttribute('hidden'); } }
+        if (moduleId) collapsedMap[moduleId] = !!collapsed;
+        if (persist) saveCollapsed(collapsedMap);
+        syncToggleAll();
+        if (!collapsed && panel) requestAnimationFrame(() => revealChartsIn(panel));
+    };
+    const setAllModules = (expand) => {
+        document.querySelectorAll('[data-module-id]').forEach((el) => setModuleCollapsed(el, !expand, false));
+        saveCollapsed(collapsedMap); syncToggleAll();
+    };
+    document.querySelectorAll('[data-module-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+        const modId = btn.getAttribute('data-module-toggle'), mod = modId ? document.querySelector('[data-module-id="' + modId + '"]') : btn.closest('[data-module-id]');
+        if (mod) setModuleCollapsed(mod, mod.getAttribute('data-collapsed') !== 'true', true);
+    }));
+    document.addEventListener('beforematch', (event) => {
+        const target = event.target; if (!target || !target.closest) return;
+        const panel = target.closest('.da-module-body'), mod = panel ? panel.closest('[data-module-id]') : null;
+        if (mod) setModuleCollapsed(mod, false, true);
+    }, true);
+    const toggleAllBtn = document.getElementById('btn-toggle-all-modules');
+    if (toggleAllBtn) {
+        const toggleAll = () => setAllModules(toggleAllBtn.getAttribute('aria-expanded') !== 'true');
+        if (typeof HTMLButtonElement !== 'undefined' && 'commandForElement' in HTMLButtonElement.prototype) document.addEventListener('command', (event) => { if (event.command === '--toggle-all-modules') toggleAll(); }, true);
+        else toggleAllBtn.addEventListener('click', toggleAll);
+    }
+    document.querySelectorAll('[data-module-id]').forEach((mod) => {
+        const id = mod.getAttribute('data-module-id');
+        if (Object.prototype.hasOwnProperty.call(collapsedMap, id) && collapsedMap[id] === true) setModuleCollapsed(mod, true, false);
+    });
+    // Si la URL apunta a un módulo (#comparativa-anual), expandirlo al cargar.
+    if (window.location.hash) {
+        const hashTarget = document.getElementById(window.location.hash.slice(1));
+        const hashMod = hashTarget
+            ? (hashTarget.matches && hashTarget.matches('[data-module-id]') ? hashTarget : (hashTarget.closest ? hashTarget.closest('[data-module-id]') : null))
+            : null;
+        if (hashMod) setModuleCollapsed(hashMod, false, false);
+    }
+    syncToggleAll();
+    const setupLazyCharts = () => {
+        if (typeof IntersectionObserver !== 'function') {
+            lazyCharts.forEach(([id, init]) => { const canvas = document.getElementById(id); if (!canvas) return; pending.set(canvas, init); if (!isElementInHiddenPanel(canvas)) { pending.delete(canvas); init(); } });
+            return;
+        }
+        lazyObserver = new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+                if (!entry.isIntersecting || isElementInHiddenPanel(entry.target)) return;
+                const init = pending.get(entry.target);
+                pending.delete(entry.target); lazyObserver.unobserve(entry.target);
+                if (init) init();
+            });
+        }, { rootMargin: '200px' });
+        lazyCharts.forEach(([id, init]) => { const canvas = document.getElementById(id); if (!canvas) return; pending.set(canvas, init); lazyObserver.observe(canvas); });
+    };
+    setupLazyCharts();
 
     if (window.lucide) {
         lucide.createIcons();

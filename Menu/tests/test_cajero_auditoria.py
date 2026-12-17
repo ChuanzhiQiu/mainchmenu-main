@@ -7,11 +7,12 @@ Cubre:
 2. Historial de cierres/arqueos (solo turnos CERRADO / FORZADO del tenant).
 3. Filtros por cajero y rango de fechas de cierre.
 """
-from datetime import timedelta
+
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
-from django.test import TestCase
 from django.contrib.auth.models import User
+from django.test import TestCase
 from django.utils import timezone
 
 from Menu.models import Cajero, Orden, Restaurante, TurnoCaja
@@ -45,6 +46,8 @@ class CajeroMetricasYAuditoriaTests(TestCase):
         )
 
         # Turnos: 2 cerrados + 1 abierto para A; 1 cerrado para B (cross-tenant).
+        # Anclados al mediodía local para evitar flakiness por medianoche/UTC.
+        hoy = timezone.localdate()
         self.turno_cerrado_viejo = TurnoCaja.objects.create(
             restaurante=self.tenant,
             cajero=self.cajero_a,
@@ -52,7 +55,9 @@ class CajeroMetricasYAuditoriaTests(TestCase):
             monto_inicial=Decimal("100.00"),
             monto_final_declarado=Decimal("3150.00"),
             diferencia_arqueo=Decimal("50.00"),
-            fecha_cierre=timezone.now() - timedelta(days=2),
+            fecha_cierre=timezone.make_aware(
+                datetime.combine(hoy - timedelta(days=2), time(12, 0))
+            ),
         )
         self.turno_cerrado_nuevo = TurnoCaja.objects.create(
             restaurante=self.tenant,
@@ -61,7 +66,9 @@ class CajeroMetricasYAuditoriaTests(TestCase):
             monto_inicial=Decimal("200.00"),
             monto_final_declarado=Decimal("3200.00"),
             diferencia_arqueo=Decimal("0.00"),
-            fecha_cierre=timezone.now() - timedelta(days=1),
+            fecha_cierre=timezone.make_aware(
+                datetime.combine(hoy - timedelta(days=1), time(12, 0))
+            ),
         )
         TurnoCaja.objects.create(
             restaurante=self.tenant,
@@ -173,9 +180,33 @@ class CajeroMetricasYAuditoriaTests(TestCase):
         resp = self.client.get(
             f"/r/{self.tenant.slug}/cajeros/",
             {
-                "fecha_desde": (timezone.now() - timedelta(days=1, hours=12)).date().isoformat(),
+                "fecha_desde": timezone.localdate(
+                    self.turno_cerrado_nuevo.fecha_cierre
+                ).isoformat(),
             },
         )
         turnos = resp.context["turnos"]
         self.assertEqual(len(turnos), 1)
         self.assertEqual(turnos[0].id, self.turno_cerrado_nuevo.id)
+
+    def test_filtro_historial_fecha_desde_excluye_dia_anterior_en_medianoche(self):
+        # El turno viejo se cierra a las 00:04 local del día D-2: debe quedar excluido.
+        self.turno_cerrado_viejo.fecha_cierre = timezone.make_aware(
+            datetime.combine(
+                timezone.localdate(self.turno_cerrado_nuevo.fecha_cierre)
+                - timedelta(days=1),
+                time(0, 4),
+            )
+        )
+        self.turno_cerrado_viejo.save(update_fields=["fecha_cierre"])
+
+        resp = self.client.get(
+            f"/r/{self.tenant.slug}/cajeros/",
+            {
+                "fecha_desde": timezone.localdate(
+                    self.turno_cerrado_nuevo.fecha_cierre
+                ).isoformat()
+            },
+        )
+        turnos = resp.context["turnos"]
+        self.assertEqual([t.id for t in turnos], [self.turno_cerrado_nuevo.id])
