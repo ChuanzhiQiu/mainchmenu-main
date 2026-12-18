@@ -50,6 +50,101 @@ MAX_IMAGE_BYTES = 2 * 1024 * 1024
 # Bucket por defecto en Supabase Storage.
 DEFAULT_STORAGE_BUCKET = "menu-images"
 
+# Horario semanal configurable: claves "0" (lunes) a "6" (domingo).
+DIAS_SEMANA_HORARIO = (
+    ("0", "Lunes"),
+    ("1", "Martes"),
+    ("2", "Miércoles"),
+    ("3", "Jueves"),
+    ("4", "Viernes"),
+    ("5", "Sábado"),
+    ("6", "Domingo"),
+)
+
+# Borrador UI por defecto: NUNCA se guarda solo si `horario_semanal` es None.
+DEFAULT_HORARIO_SEMANAL = {
+    "0": {"abierto": True, "apertura": "09:30", "cierre": "23:00"},
+    "1": {"abierto": True, "apertura": "09:30", "cierre": "23:00"},
+    "2": {"abierto": True, "apertura": "09:30", "cierre": "23:00"},
+    "3": {"abierto": True, "apertura": "09:30", "cierre": "23:00"},
+    "4": {"abierto": True, "apertura": "11:00", "cierre": "23:45"},
+    "5": {"abierto": True, "apertura": "11:00", "cierre": "23:45"},
+    "6": {"abierto": True, "apertura": "12:00", "cierre": "16:15"},
+}
+
+_HORA_24H_RE = re.compile(r"\A(?:[01]\d|2[0-3]):[0-5]\d\Z")
+_CLAVES_HORARIO = {clave for clave, _label in DIAS_SEMANA_HORARIO}
+
+
+def validar_y_normalizar_horario_semanal(raw) -> dict:
+    """
+    Valida y normaliza el horario semanal a exactamente 7 claves "0".."6".
+
+    Día abierto: `apertura`/`cierre` estrictos HH:MM (24h) con `apertura < cierre`.
+    Día cerrado: `apertura` y `cierre` se normalizan a None.
+
+    Raises:
+        ValueError: ante estructura, tipos, horas o rangos inválidos.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("El horario semanal debe ser un objeto con los 7 días.")
+    claves = set(raw.keys())
+    if claves != _CLAVES_HORARIO:
+        raise ValueError("El horario semanal debe contener exactamente los días \"0\" a \"6\".")
+
+    normalizado = {}
+    for clave, label in DIAS_SEMANA_HORARIO:
+        entrada = raw[clave]
+        if not isinstance(entrada, dict):
+            raise ValueError(f"El día {label} debe ser un objeto.")
+        abierto = entrada.get("abierto")
+        if not isinstance(abierto, bool):
+            raise ValueError(f"El campo 'abierto' de {label} debe ser booleano.")
+        if not abierto:
+            normalizado[clave] = {"abierto": False, "apertura": None, "cierre": None}
+            continue
+        apertura = entrada.get("apertura")
+        cierre = entrada.get("cierre")
+        if not isinstance(apertura, str) or not _HORA_24H_RE.fullmatch(apertura):
+            raise ValueError(f"La hora de apertura de {label} debe tener formato HH:MM (00:00-23:59).")
+        if not isinstance(cierre, str) or not _HORA_24H_RE.fullmatch(cierre):
+            raise ValueError(f"La hora de cierre de {label} debe tener formato HH:MM (00:00-23:59).")
+        if cierre <= apertura:
+            raise ValueError(f"En {label} la hora de cierre debe ser posterior a la de apertura.")
+        normalizado[clave] = {"abierto": True, "apertura": apertura, "cierre": cierre}
+    return normalizado
+
+
+def obtener_horario_semanal_publico(restaurante):
+    """Horario semanal normalizado del restaurante o None si no está configurado."""
+    if restaurante is None or getattr(restaurante, "horario_semanal", None) is None:
+        return None
+    try:
+        return validar_y_normalizar_horario_semanal(restaurante.horario_semanal)
+    except ValueError as exc:
+        logger.warning("Horario semanal inválido en restaurante %s: %s", restaurante.pk, exc)
+        return None
+
+
+def construir_filas_horario_semanal(restaurante):
+    """Filas para la UI de configuración: (filas, configurado)."""
+    horario = obtener_horario_semanal_publico(restaurante)
+    configurado = horario is not None
+    source = horario if configurado else DEFAULT_HORARIO_SEMANAL
+    filas = []
+    for clave, label in DIAS_SEMANA_HORARIO:
+        entrada = source[clave]
+        filas.append({
+            "key": clave,
+            "label": label,
+            "abierto": bool(entrada["abierto"]),
+            "apertura": entrada["apertura"] or "",
+            "cierre": entrada["cierre"] or "",
+            "default_apertura": DEFAULT_HORARIO_SEMANAL[clave]["apertura"],
+            "default_cierre": DEFAULT_HORARIO_SEMANAL[clave]["cierre"],
+        })
+    return filas, configurado
+
 
 def _clave_orden(numero_carta, nombre):
     """
@@ -211,6 +306,7 @@ def build_public_menu_payload(restaurante) -> dict:
         "moneda": "CLP",
         "source": "mainchpos",
         "updated_at": timezone.now().isoformat(),
+        "horario_semanal": obtener_horario_semanal_publico(restaurante),
         "secciones": secciones,
     }
 
