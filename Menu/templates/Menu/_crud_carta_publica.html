@@ -16,11 +16,20 @@
                     en menu.mainch.cl y WhatsApp sin recargar la página.
                 </p>
             </div>
-            <a href="{{ public_menu_url }}" target="_blank" rel="noopener noreferrer"
-               class="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm rounded-xl shadow-sm hover:shadow transition whitespace-nowrap">
-                <i data-lucide="external-link" class="w-4 h-4"></i>
-                <span>Ver carta en vivo ↗</span>
-            </a>
+            <div class="shrink-0 flex flex-wrap items-center gap-2">
+                {% if es_admin %}
+                <a href="{% if current_tenant %}{% url 'Menu:tenant_configuracion_general' current_tenant.slug %}{% else %}{% url 'Menu:configuracion_general' %}{% endif %}?tab=local"
+                   class="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm rounded-xl border border-slate-200 shadow-sm transition whitespace-nowrap">
+                    <i data-lucide="clock" class="w-4 h-4"></i>
+                    <span>Horario del local</span>
+                </a>
+                {% endif %}
+                <a href="{{ public_menu_url }}" target="_blank" rel="noopener noreferrer"
+                   class="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm rounded-xl shadow-sm hover:shadow transition whitespace-nowrap">
+                    <i data-lucide="external-link" class="w-4 h-4"></i>
+                    <span>Ver carta en vivo ↗</span>
+                </a>
+            </div>
         </div>
 
         <div class="mt-5">

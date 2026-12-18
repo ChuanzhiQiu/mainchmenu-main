@@ -121,6 +121,13 @@ class Restaurante(models.Model):
         default=True,
         verbose_name='Módulo Cajeros, PIN y Turnos'
     )
+    horario_semanal = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        verbose_name="Horario semanal",
+        help_text="Horario general semanal (claves '0' lunes a '6' domingo) expuesto a la carta pública y al chatbot.",
+    )
 
     class Meta:
         verbose_name = "Restaurante"
