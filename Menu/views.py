@@ -23,8 +23,10 @@ from .services.order_edit_service import (
 )
 from .public_menu import (
     build_public_menu_payload,
+    construir_filas_horario_semanal,
     notify_chatbot_menu_changed,
     upload_image_to_supabase_storage,
+    validar_y_normalizar_horario_semanal,
 )
 from django.core.exceptions import ValidationError
 from django.db import transaction, IntegrityError
@@ -4797,6 +4799,16 @@ def configuracion_general_view(request, slug=None):
     terminales_activas = Terminal.objects.filter(restaurante=restaurante, activo=True).order_by('nombre')
 
     tab = request.GET.get('tab', 'dispositivo')
+    if tab not in {'dispositivo', 'local', 'operaciones'}:
+        tab = 'dispositivo'
+    horario_semanal_filas, horario_semanal_configurado = construir_filas_horario_semanal(restaurante)
+    admin_restaurante = get_restaurante_de_usuario(request.user)
+    es_admin = bool(
+        request.user.is_authenticated
+        and request.user.is_staff
+        and admin_restaurante is not None
+        and admin_restaurante.id == restaurante.id
+    )
 
     return render(request, "Menu/configuracion.html", {
         "restaurante": restaurante,
@@ -4804,7 +4816,58 @@ def configuracion_general_view(request, slug=None):
         "terminal_payload": terminal_info,
         "terminales_activas": terminales_activas,
         "tab": tab,
-        "es_admin": request.user.is_authenticated and request.user.is_staff,
+        "es_admin": es_admin,
+        "horario_semanal_filas": horario_semanal_filas,
+        "horario_semanal_configurado": horario_semanal_configurado,
+    })
+
+
+@admin_required
+@restaurante_session_required
+def api_guardar_horario_semanal(request):
+    """Guarda el horario semanal del restaurante activo (solo administradores)."""
+    if request.method != "POST":
+        return JsonResponse({"success": False, "error": "Método no permitido. Use POST."}, status=405)
+
+    restaurante = get_restaurante_sesion(request)
+    if restaurante is None:
+        return JsonResponse({
+            "success": False,
+            "error": "No hay una sesión de restaurante activa.",
+            "message": "Debe iniciar sesión de restaurante.",
+            "code": "RESTAURANT_SESSION_REQUIRED",
+        }, status=401)
+
+    req_tenant = getattr(request, "restaurante", None)
+    if req_tenant is not None and req_tenant.id != restaurante.id:
+        return JsonResponse({
+            "success": False,
+            "error": "Acceso denegado: el restaurante solicitado no corresponde a la sesión activa.",
+        }, status=403)
+
+    admin_restaurante = get_restaurante_de_usuario(request.user)
+    if admin_restaurante is None or admin_restaurante.id != restaurante.id:
+        return JsonResponse(
+            {"success": False, "error": "Acceso restringido. Tus credenciales no corresponden a este restaurante."},
+            status=403,
+        )
+
+    body = _parse_json_body(request)
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        normalizado = validar_y_normalizar_horario_semanal(body.get("horario_semanal"))
+    except ValueError as exc:
+        return JsonResponse({"success": False, "error": str(exc)}, status=400)
+
+    restaurante.horario_semanal = normalizado
+    restaurante.save(update_fields=["horario_semanal"])
+    chatbot_notificado = bool(notify_chatbot_menu_changed(restaurante))
+    return JsonResponse({
+        "success": True,
+        "message": "Horario semanal guardado exitosamente.",
+        "horario_semanal": normalizado,
+        "chatbot_notificado": chatbot_notificado,
     })
 
 

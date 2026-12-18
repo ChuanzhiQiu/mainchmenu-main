@@ -47,6 +47,8 @@
                     <button type="button" 
                             onclick="switchConfigTab('dispositivo')"
                             id="tab-btn-dispositivo"
+                            role="tab"
+                            aria-selected="{% if tab == 'dispositivo' %}true{% else %}false{% endif %}"
                             class="config-tab-btn w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-semibold transition text-violet-700 bg-violet-50 border border-violet-200">
                         <div class="flex items-center gap-2.5">
                             <i data-lucide="printer" class="w-4 h-4 text-violet-600"></i>
@@ -58,6 +60,8 @@
                     <button type="button" 
                             onclick="switchConfigTab('local')"
                             id="tab-btn-local"
+                            role="tab"
+                            aria-selected="{% if tab == 'local' %}true{% else %}false{% endif %}"
                             class="config-tab-btn w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition text-slate-600 hover:bg-slate-50 hover:text-slate-900">
                         <div class="flex items-center gap-2.5">
                             <i data-lucide="store" class="w-4 h-4 text-slate-400"></i>
@@ -69,6 +73,8 @@
                     <button type="button" 
                             onclick="switchConfigTab('operaciones')"
                             id="tab-btn-operaciones"
+                            role="tab"
+                            aria-selected="{% if tab == 'operaciones' %}true{% else %}false{% endif %}"
                             class="config-tab-btn w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition text-slate-600 hover:bg-slate-50 hover:text-slate-900">
                         <div class="flex items-center gap-2.5">
                             <i data-lucide="sliders" class="w-4 h-4 text-slate-400"></i>
@@ -539,6 +545,94 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Horario Semanal de Atención -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 space-y-4" id="card-horario-semanal">
+                    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                        <div>
+                            <h2 id="heading-horario-semanal" class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                                <i data-lucide="clock" class="w-5 h-5 text-violet-500"></i>
+                                <span>Horario Semanal de Atención</span>
+                            </h2>
+                            <p class="text-sm text-slate-600 mt-1 max-w-2xl">
+                                Horario general semanal que leen el bot de WhatsApp y la carta pública
+                                (<span class="font-mono">menu.mainch.cl</span>). Las excepciones temporales
+                                (feriados, cierre anticipado, abrir hoy) se administran en el panel del cajero del chatbot.
+                            </p>
+                        </div>
+                        <span id="horario-status-badge" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border {% if horario_semanal_configurado %}bg-emerald-50 text-emerald-700 border-emerald-200{% else %}bg-amber-50 text-amber-700 border-amber-200{% endif %}">
+                            {% if horario_semanal_configurado %}Guardado{% else %}Predeterminado (sin guardar){% endif %}
+                        </span>
+                    </div>
+                    {% if es_admin %}
+                    <form id="form-horario-semanal" method="POST"
+                          action="{% if current_tenant %}{% url 'Menu:tenant_api_configuracion_horario' current_tenant.slug %}{% else %}{% url 'Menu:api_guardar_horario_semanal' %}{% endif %}"
+                          aria-labelledby="heading-horario-semanal" novalidate class="space-y-4">
+                        <fieldset class="space-y-2">
+                            <legend class="sr-only">Horario semanal por día</legend>
+                            {% for fila in horario_semanal_filas %}
+                            <div class="horario-row grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[7rem_auto_1fr] items-start md:items-center gap-2 sm:gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50/60" data-day="{{ fila.key }}">
+                                <span class="horario-dia-label text-sm font-bold text-slate-800">{{ fila.label }}</span>
+                                <div class="flex items-center gap-2">
+                                    <input type="checkbox" id="horario-abierto-{{ fila.key }}" name="abierto_{{ fila.key }}"
+                                           role="switch" aria-checked="{% if fila.abierto %}true{% else %}false{% endif %}"
+                                           {% if fila.abierto %}checked{% endif %}
+                                           class="horario-abierto h-5 w-5 rounded border-slate-300 accent-violet-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 cursor-pointer">
+                                    <label for="horario-abierto-{{ fila.key }}" class="horario-estado-label text-sm font-semibold text-slate-700 min-w-[4.5rem] cursor-pointer">
+                                        {% if fila.abierto %}Abierto{% else %}Cerrado{% endif %}
+                                    </label>
+                                </div>
+                                <div class="grid grid-cols-2 gap-2 w-full">
+                                    <div class="flex flex-col gap-0.5">
+                                        <label for="horario-apertura-{{ fila.key }}" class="sr-only">Apertura {{ fila.label }}</label>
+                                        <input type="time" step="60" id="horario-apertura-{{ fila.key }}" name="apertura_{{ fila.key }}"
+                                               value="{{ fila.apertura }}" data-campo="apertura" data-default-time="{{ fila.default_apertura }}"
+                                               {% if not fila.abierto %}disabled{% endif %}
+                                               aria-describedby="horario-error-{{ fila.key }}"
+                                               class="horario-hora w-full px-3 py-2 min-h-[44px] text-base sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-800 disabled:bg-slate-100 disabled:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+                                    </div>
+                                    <div class="flex flex-col gap-0.5">
+                                        <label for="horario-cierre-{{ fila.key }}" class="sr-only">Cierre {{ fila.label }}</label>
+                                        <input type="time" step="60" id="horario-cierre-{{ fila.key }}" name="cierre_{{ fila.key }}"
+                                               value="{{ fila.cierre }}" data-campo="cierre" data-default-time="{{ fila.default_cierre }}"
+                                               {% if not fila.abierto %}disabled{% endif %}
+                                               aria-describedby="horario-error-{{ fila.key }}"
+                                               class="horario-hora w-full px-3 py-2 min-h-[44px] text-base sm:text-sm bg-white border border-slate-300 rounded-lg text-slate-800 disabled:bg-slate-100 disabled:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+                                    </div>
+                                </div>
+                                <p id="horario-error-{{ fila.key }}" role="alert" class="hidden text-xs text-rose-600 sm:col-span-2 md:col-span-3"></p>
+                            </div>
+                            {% endfor %}
+                        </fieldset>
+                        <p id="horario-all-closed-warning" role="status" class="hidden bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-sm">
+                            Todos los días están marcados como cerrados. Para cierres temporales o feriados, usa el panel del cajero del chatbot.
+                        </p>
+                        <div class="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+                            <button type="submit" id="btn-guardar-horario"
+                                    class="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold rounded-xl shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-60 disabled:cursor-not-allowed">
+                                <i data-lucide="save" class="w-4 h-4"></i>
+                                <span id="btn-guardar-horario-texto">Guardar horario</span>
+                            </button>
+                            <p id="horario-feedback" role="status" aria-live="polite" class="text-sm text-slate-600"></p>
+                        </div>
+                    </form>
+                    {% else %}
+                    <dl class="divide-y divide-slate-100">
+                        {% for fila in horario_semanal_filas %}
+                        <div class="flex items-center justify-between py-2.5 gap-3">
+                            <dt class="text-sm font-bold text-slate-800">{{ fila.label }}</dt>
+                            <dd class="text-sm">
+                                {% if fila.abierto %}
+                                <span class="font-mono font-semibold text-slate-700">{{ fila.apertura }} – {{ fila.cierre }}</span>
+                                {% else %}
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-slate-100 text-slate-500 border border-slate-200">Cerrado</span>
+                                {% endif %}
+                            </dd>
+                        </div>
+                        {% endfor %}
+                    </dl>
+                    {% endif %}
+                </div>
             </div>
 
             <!-- ========================================================= -->
@@ -575,6 +669,7 @@
         document.querySelectorAll('.config-tab-content').forEach(el => el.classList.add('hidden'));
         document.querySelectorAll('.config-tab-btn').forEach(btn => {
             btn.className = "config-tab-btn w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition text-slate-600 hover:bg-slate-50 hover:text-slate-900";
+            btn.setAttribute('aria-selected', 'false');
         });
 
         const activeContent = document.getElementById(`tab-content-${tabId}`);
@@ -583,8 +678,29 @@
         if (activeContent) activeContent.classList.remove('hidden');
         if (activeBtn) {
             activeBtn.className = "config-tab-btn w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-semibold transition text-violet-700 bg-violet-50 border border-violet-200";
+            activeBtn.setAttribute('aria-selected', 'true');
+        }
+        if (window.history && window.history.replaceState) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('tab', tabId);
+            window.history.replaceState(null, '', url.pathname + url.search + url.hash);
         }
         if (window.lucide) lucide.createIcons();
+    }
+
+    // 1.a Pestaña inicial: ?tab= válido en la URL o la enviada por el servidor.
+    function inicializarTabConfig() {
+        const tabsValidos = ['dispositivo', 'local', 'operaciones'];
+        let tabInicial = "{{ tab|default:'dispositivo'|escapejs }}";
+        const params = new URLSearchParams(window.location.search);
+        const tabUrl = params.get('tab');
+        if (tabUrl && tabsValidos.indexOf(tabUrl) !== -1) {
+            tabInicial = tabUrl;
+        }
+        if (tabsValidos.indexOf(tabInicial) === -1) {
+            tabInicial = 'dispositivo';
+        }
+        switchConfigTab(tabInicial);
     }
 
     // 2. Detección de Soporte WebUSB en el Navegador
@@ -601,6 +717,8 @@
         actualizarModoImpresionUI();
         inicializarPuenteLocal();
         inicializarGavetaDinero();
+        inicializarTabConfig();
+        {% if es_admin %}inicializarHorarioSemanal();{% endif %}
     });
 
     // 2.a.b Gaveta de dinero: configuración local del equipo (independiente del Puente Local,
@@ -1229,5 +1347,188 @@
             if (btn) btn.disabled = false;
         }
     }
+
+    // 8. Horario Semanal de Atención (formulario admin)
+    {% if es_admin %}
+    function inicializarHorarioSemanal() {
+        const horarioForm = document.getElementById("form-horario-semanal");
+        if (!horarioForm) return;
+
+        const partes = Array.from(horarioForm.querySelectorAll(".horario-row")).map(function (row) {
+            return {
+                row: row,
+                dia: row.getAttribute("data-day"),
+                label: (row.querySelector(".horario-dia-label") || {}).textContent || "",
+                checkbox: row.querySelector('input[type="checkbox"]'),
+                estadoLabel: row.querySelector(".horario-estado-label"),
+                apertura: row.querySelector('input[data-campo="apertura"]'),
+                cierre: row.querySelector('input[data-campo="cierre"]'),
+                error: row.querySelector('p[role="alert"]')
+            };
+        });
+
+        const avisoTodoCerrado = document.getElementById("horario-all-closed-warning");
+        const feedback = document.getElementById("horario-feedback");
+        const btnGuardar = document.getElementById("btn-guardar-horario");
+        const btnTexto = document.getElementById("btn-guardar-horario-texto");
+        const badge = document.getElementById("horario-status-badge");
+
+        function limpiarError(parte) {
+            if (parte.error) { parte.error.textContent = ""; parte.error.classList.add("hidden"); }
+            if (parte.apertura) parte.apertura.removeAttribute("aria-invalid");
+            if (parte.cierre) parte.cierre.removeAttribute("aria-invalid");
+        }
+
+        function mostrarError(parte, mensaje) {
+            if (parte.error) { parte.error.textContent = mensaje; parte.error.classList.remove("hidden"); }
+            if (parte.apertura) parte.apertura.setAttribute("aria-invalid", "true");
+            if (parte.cierre) parte.cierre.setAttribute("aria-invalid", "true");
+        }
+
+        function validarParte(parte) {
+            if (!parte.checkbox || !parte.checkbox.checked) {
+                limpiarError(parte);
+                return true;
+            }
+            const apertura = parte.apertura ? parte.apertura.value : "";
+            const cierre = parte.cierre ? parte.cierre.value : "";
+            if (!apertura || !cierre) {
+                mostrarError(parte, "Indica apertura y cierre para " + parte.label + ".");
+                return false;
+            }
+            if (apertura >= cierre) {
+                mostrarError(parte, "El cierre debe ser posterior a la apertura en " + parte.label + ".");
+                return false;
+            }
+            limpiarError(parte);
+            return true;
+        }
+
+        function campoInvalido(parte) {
+            if (parte.apertura && !parte.apertura.value) return parte.apertura;
+            if (parte.cierre && !parte.cierre.value) return parte.cierre;
+            return parte.cierre || parte.apertura;
+        }
+
+        function actualizarAvisoTodoCerrado() {
+            if (!avisoTodoCerrado) return;
+            const hayAbierto = partes.some(function (p) { return p.checkbox && p.checkbox.checked; });
+            avisoTodoCerrado.classList.toggle("hidden", hayAbierto);
+        }
+
+        function mostrarFeedback(texto, tipo) {
+            if (!feedback) return;
+            feedback.textContent = texto;
+            feedback.classList.remove("text-emerald-600", "text-rose-600");
+            feedback.classList.add(tipo === "success" ? "text-emerald-600" : "text-rose-600");
+        }
+
+        partes.forEach(function (parte) {
+            if (!parte.checkbox) return;
+            parte.checkbox.addEventListener("change", function () {
+                const abierto = parte.checkbox.checked;
+                parte.checkbox.setAttribute("aria-checked", abierto ? "true" : "false");
+                if (parte.estadoLabel) parte.estadoLabel.textContent = abierto ? "Abierto" : "Cerrado";
+                if (parte.apertura) {
+                    parte.apertura.disabled = !abierto;
+                    if (abierto && !parte.apertura.value) parte.apertura.value = parte.apertura.getAttribute("data-default-time") || "09:30";
+                }
+                if (parte.cierre) {
+                    parte.cierre.disabled = !abierto;
+                    if (abierto && !parte.cierre.value) parte.cierre.value = parte.cierre.getAttribute("data-default-time") || "23:00";
+                }
+                limpiarError(parte);
+                actualizarAvisoTodoCerrado();
+            });
+
+            [parte.apertura, parte.cierre].forEach(function (input) {
+                if (!input) return;
+                input.addEventListener("input", function () { limpiarError(parte); });
+                input.addEventListener("blur", function () {
+                    if (!parte.checkbox.checked) return;
+                    const tieneValores = (parte.apertura && parte.apertura.value) || (parte.cierre && parte.cierre.value);
+                    if (tieneValores) validarParte(parte);
+                });
+            });
+        });
+
+        actualizarAvisoTodoCerrado();
+
+        let isSaving = false;
+        horarioForm.addEventListener("submit", async function (e) {
+            e.preventDefault();
+            if (isSaving) return;
+            if (feedback) { feedback.textContent = ""; feedback.classList.remove("text-emerald-600", "text-rose-600"); }
+
+            let valido = true;
+            let primerInvalido = null;
+            partes.forEach(function (parte) {
+                if (!validarParte(parte)) {
+                    valido = false;
+                    if (!primerInvalido) primerInvalido = campoInvalido(parte);
+                }
+            });
+            if (!valido) {
+                mostrarFeedback("Revisa los horarios marcados antes de guardar.", "error");
+                if (primerInvalido) primerInvalido.focus();
+                return;
+            }
+
+            const payload = {};
+            partes.forEach(function (parte) {
+                const abierto = !!(parte.checkbox && parte.checkbox.checked);
+                payload[parte.dia] = abierto
+                    ? { abierto: true, apertura: parte.apertura ? parte.apertura.value : null, cierre: parte.cierre ? parte.cierre.value : null }
+                    : { abierto: false, apertura: null, cierre: null };
+            });
+
+            try {
+                isSaving = true;
+                if (btnGuardar) btnGuardar.disabled = true;
+                if (btnTexto) btnTexto.textContent = "Guardando...";
+                const res = await fetch(horarioForm.action, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                        "X-CSRFToken": "{{ csrf_token }}"
+                    },
+                    body: JSON.stringify({ horario_semanal: payload })
+                });
+                let data = {};
+                try {
+                    data = await res.json();
+                } catch (parseErr) {
+                    data = {};
+                }
+                if (res.ok && data.success) {
+                    if (badge) {
+                        badge.textContent = "Guardado";
+                        badge.className = "shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border bg-emerald-50 text-emerald-700 border-emerald-200";
+                    }
+                    let mensaje = data.message || "Horario semanal guardado.";
+                    if (!data.chatbot_notificado) {
+                        mensaje += " El chatbot se sincronizará automáticamente en el próximo ciclo.";
+                    }
+                    mostrarFeedback(mensaje, "success");
+                    if (window.showToast) window.showToast(mensaje, "success");
+                } else {
+                    const error = data.error || "No se pudo guardar el horario semanal.";
+                    mostrarFeedback(error, "error");
+                    if (window.showToast) window.showToast(error, "error");
+                }
+            } catch (err) {
+                console.error(err);
+                const error = "Error de conexión al guardar el horario.";
+                mostrarFeedback(error, "error");
+                if (window.showToast) window.showToast(error, "error");
+            } finally {
+                isSaving = false;
+                if (btnGuardar) btnGuardar.disabled = false;
+                if (btnTexto) btnTexto.textContent = "Guardar horario";
+            }
+        });
+    }
+    {% endif %}
 </script>
 {% endblock %}
