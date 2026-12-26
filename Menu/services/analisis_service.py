@@ -16,9 +16,10 @@ Reglas de negocio aplicadas (ver AGENTS.md):
 """
 
 import calendar
-from datetime import date
+from datetime import date, datetime, time
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.conf import settings
 from django.db.models import Case, Count, DecimalField, Q, Sum, Value, When
 from django.db.models.functions import Coalesce, ExtractMonth, ExtractYear
 from django.utils import timezone
@@ -41,6 +42,9 @@ DIAS_SEMANA_ES = (
 
 # Expresión monetaria reutilizable para los agregados.
 _MONEDA = DecimalField(max_digits=12, decimal_places=2)
+
+# Índice canónico de métodos de pago (se construye una sola vez por proceso).
+_ORDEN_CANONICO_PAGO = {code: idx for idx, (code, _label) in enumerate(Orden.PAGO_CHOICES)}
 
 CANALES_DELIVERY = (
     Orden.CANAL_UBER_EATS,
@@ -150,12 +154,73 @@ def _orden_canonico(codigo, choices, orden_canonico):
     return (1, 0, codigo)
 
 
+def imputar_pagos_orden(monto_total, tipo_pago_legacy, pagos_orden):
+    """Imputa el monto de una orden entre sus métodos de pago reales.
+
+    Devuelve ``(asignado, es_pago_dividido)``; la suma de ``asignado`` cuadra
+    con el objetivo salvo que no existan pagos válidos.
+    """
+    def clave(item):
+        return _orden_canonico(item[0], Orden.PAGO_CHOICES, _ORDEN_CANONICO_PAGO)
+
+    objetivo = _q(monto_total or CERO)
+    if not pagos_orden:
+        return {_normalizar_codigo(tipo_pago_legacy): objetivo}, False
+
+    metodos_orden = {}
+    for pago in pagos_orden:
+        codigo = _normalizar_codigo(pago["metodo_pago"])
+        monto = max(_q(pago["monto"] or CERO), CERO)
+        metodos_orden[codigo] = metodos_orden.get(codigo, CERO) + monto
+    suma_pagos = _q(sum(metodos_orden.values(), CERO))
+
+    if suma_pagos > objetivo > CERO:
+        # El excedente en efectivo es vuelto entregado al cliente: se absorbe
+        # primero en "Efectivo" para no distorsionar cargos no-efectivo.
+        excedente = _q(suma_pagos - objetivo)
+        efectivo = metodos_orden.get("Efectivo", CERO)
+        if efectivo > CERO:
+            reduccion = min(efectivo, excedente)
+            metodos_orden["Efectivo"] = _q(efectivo - reduccion)
+            suma_pagos = _q(suma_pagos - reduccion)
+
+    if metodos_orden and suma_pagos == objetivo and objetivo > CERO:
+        asignado = dict(metodos_orden)
+    elif suma_pagos > CERO and objetivo > CERO:
+        ordenados = sorted(metodos_orden.items(), key=clave)
+        asignado = {c: _q((objetivo * m) / suma_pagos) for c, m in ordenados}
+        diferencia = _q(objetivo - sum(asignado.values(), CERO))
+        if diferencia > CERO:
+            # Desempate determinista: mayor monto, luego orden canónico.
+            mayor = min(ordenados, key=lambda item: (-item[1], clave(item)))[0]
+            asignado[mayor] = _q(asignado[mayor] + diferencia)
+        elif diferencia < CERO:
+            # El redondeo repartió de más: se descuenta de forma iterativa sin
+            # dejar ningún método en negativo ni superar lo ya asignado.
+            resto = -diferencia
+            for codigo, _monto in sorted(ordenados, key=lambda item: (-item[1], clave(item))):
+                deduccion = min(asignado[codigo], resto)
+                asignado[codigo] = _q(asignado[codigo] - deduccion)
+                resto = _q(resto - deduccion)
+                if resto <= CERO:
+                    break
+    else:
+        codigo_fallback = _normalizar_codigo(tipo_pago_legacy)
+        if codigo_fallback == SIN_ESPECIFICAR and metodos_orden:
+            codigo_fallback = min(metodos_orden.items(), key=clave)[0]
+        asignado = {codigo_fallback: objetivo}
+
+    if objetivo > CERO:
+        positivos = {c: m for c, m in asignado.items() if m > CERO}
+        if positivos:
+            asignado = positivos
+
+    return asignado, len(asignado) > 1
+
+
 def _desglose_pagos(ordenes_qs, restaurante):
     """Desglose por método de pago combinando ``Orden.tipo_pago`` y filas ``Pago``."""
     etiqueta_por_codigo = dict(Orden.PAGO_CHOICES)
-    orden_canonico = {
-        code: idx for idx, (code, _label) in enumerate(Orden.PAGO_CHOICES)
-    }
 
     # Filas de Pago del período (multi-pago). Se usa all_objects y se filtra por
     # tenant explícitamente para no depender del hilo de tenant activo.
@@ -206,70 +271,13 @@ def _desglose_pagos(ordenes_qs, restaurante):
             "id", "monto_total", "tipo_pago"
         )
         for orden in ordenes_pagadas:
-            pagos_orden = pagos_por_orden.get(orden["id"], [])
-            metodos_orden = {}
-            for pago in pagos_orden:
-                codigo = _normalizar_codigo(pago["metodo_pago"])
-                monto = _q(pago["monto"] or CERO)
-                if monto < CERO:
-                    monto = CERO
-                metodos_orden[codigo] = metodos_orden.get(codigo, CERO) + monto
-
-            if len(metodos_orden) > 1:
+            asignado, es_pago_dividido = imputar_pagos_orden(
+                orden["monto_total"],
+                orden["tipo_pago"],
+                pagos_por_orden.get(orden["id"], []),
+            )
+            if es_pago_dividido:
                 tiene_pagos_divididos = True
-
-            objetivo = _q(orden["monto_total"] or CERO)
-            suma_pagos = CERO
-            for monto in metodos_orden.values():
-                suma_pagos += monto
-            suma_pagos = _q(suma_pagos)
-
-            if suma_pagos > objetivo and objetivo > CERO:
-                # El excedente en efectivo corresponde a vuelto entregado al
-                # cliente: se absorbe primero en "Efectivo" para no distorsionar
-                # los cargos no-efectivo (tarjetas, transferencias, apps).
-                excedente = _q(suma_pagos - objetivo)
-                efectivo = metodos_orden.get("Efectivo", CERO)
-                if efectivo > CERO:
-                    reduccion = min(efectivo, excedente)
-                    metodos_orden["Efectivo"] = _q(efectivo - reduccion)
-                    suma_pagos = _q(suma_pagos - reduccion)
-
-            asignado = {}
-            if metodos_orden and suma_pagos == objetivo:
-                asignado = dict(metodos_orden)
-            elif suma_pagos > CERO and objetivo > CERO:
-                # Reparto proporcional con ajuste de redondeo determinista.
-                ordenados = sorted(
-                    metodos_orden.items(),
-                    key=lambda item: _orden_canonico(item[0], Orden.PAGO_CHOICES, orden_canonico),
-                )
-                for codigo, monto in ordenados:
-                    asignado[codigo] = _q((objetivo * monto) / suma_pagos)
-                diferencia = _q(objetivo - sum(asignado.values(), CERO))
-                if diferencia != CERO:
-                    # Desempate determinista: mayor monto, luego orden canónico.
-                    candidatos = sorted(
-                        ordenados,
-                        key=lambda item: (
-                            -item[1],
-                            _orden_canonico(item[0], Orden.PAGO_CHOICES, orden_canonico),
-                        ),
-                    )
-                    mayor = candidatos[0][0]
-                    asignado[mayor] = _q(asignado[mayor] + diferencia)
-            else:
-                # Sin pagos válidos o monto objetivo 0: se imputa al tipo_pago
-                # de la orden (o al primer método registrado si no hay tipo_pago).
-                codigo_fallback = _normalizar_codigo(orden["tipo_pago"])
-                if codigo_fallback == SIN_ESPECIFICAR and metodos_orden:
-                    primero = sorted(
-                        metodos_orden.items(),
-                        key=lambda item: _orden_canonico(item[0], Orden.PAGO_CHOICES, orden_canonico),
-                    )[0]
-                    codigo_fallback = primero[0]
-                asignado = {codigo_fallback: objetivo}
-
             for codigo, monto in asignado.items():
                 _acumular(codigo, 1, monto)
 
@@ -280,7 +288,7 @@ def _desglose_pagos(ordenes_qs, restaurante):
 
     codigos_ordenados = sorted(
         acumulado.keys(),
-        key=lambda c: _orden_canonico(c, Orden.PAGO_CHOICES, orden_canonico),
+        key=lambda c: _orden_canonico(c, Orden.PAGO_CHOICES, _ORDEN_CANONICO_PAGO),
     )
 
     desglose = []
@@ -391,6 +399,134 @@ def _desglose_diario(ordenes_qs):
             "porcentaje": _pct(total, total_periodo),
         })
     return desglose
+
+
+def _tiempo_orden_local(fecha_completada, fecha_seleccionada, hora):
+    """Devuelve ``(sort_dt, hora_str)`` comparable para ordenar órdenes del día."""
+    tz = timezone.get_current_timezone()
+    if fecha_completada is not None:
+        dt_local = fecha_completada
+        if timezone.is_aware(dt_local):
+            dt_local = timezone.localtime(dt_local)
+            if not settings.USE_TZ:
+                dt_local = dt_local.replace(tzinfo=None)
+        elif settings.USE_TZ:
+            dt_local = timezone.make_aware(dt_local, tz)
+        return dt_local, dt_local.strftime("%H:%M")
+
+    dt_local = datetime.combine(fecha_seleccionada, hora if hora is not None else time.min)
+    if settings.USE_TZ:
+        dt_local = timezone.make_aware(dt_local, tz)
+    return dt_local, dt_local.strftime("%H:%M") if hora is not None else "--:--"
+
+
+def construir_resumen_dia_pagos(restaurante, fecha_seleccionada):
+    """Desglose del día por método de pago con detalle de órdenes.
+
+    Concilia ``Orden.tipo_pago`` y filas ``Pago`` vía ``imputar_pagos_orden``,
+    con aislamiento estricto por ``restaurante``.
+    """
+    if not restaurante:
+        return {
+            "desglose_pagos": [],
+            "total_dia": CERO,
+            "cantidad_total": 0,
+            "tiene_pagos_divididos": False,
+        }
+
+    # all_objects + filtro explícito de tenant: inmune al tenant ambiental.
+    ordenes_rows = list(
+        Orden.all_objects.filter(
+            restaurante=restaurante,
+            fecha=fecha_seleccionada,
+            estado=Orden.ESTADO_COMPLETADA,
+        ).values(
+            "id", "hora", "fecha_completada", "cliente", "canal_venta",
+            "tipo_pago", "monto_total", "descuento", "descuento_promocion",
+        )
+    )
+    if not ordenes_rows:
+        return {
+            "desglose_pagos": [],
+            "total_dia": CERO,
+            "cantidad_total": 0,
+            "tiene_pagos_divididos": False,
+        }
+
+    orden_ids = [orden["id"] for orden in ordenes_rows]
+    pagos_rows = list(
+        Pago.all_objects.filter(restaurante=restaurante, orden_id__in=orden_ids).values(
+            "orden_id", "metodo_pago", "monto"
+        )
+    )
+
+    pagos_por_orden = {}
+    for pago in pagos_rows:
+        pagos_por_orden.setdefault(pago["orden_id"], []).append(pago)
+
+    etiqueta_canal = dict(Orden.CANAL_CHOICES)
+
+    agrupado = {}
+    tiene_pagos_divididos = False
+    for orden in ordenes_rows:
+        sort_dt, hora_str = _tiempo_orden_local(
+            orden["fecha_completada"], fecha_seleccionada, orden["hora"]
+        )
+        cliente = (orden["cliente"] or "").strip() or "Sin nombre"
+        canal_raw = (orden["canal_venta"] or "").strip()
+        es_local = not canal_raw or canal_raw == Orden.CANAL_LOCAL
+        canal = None if es_local else etiqueta_canal.get(canal_raw, canal_raw)
+        descuento_total = _q(
+            max(_q(orden["descuento"]), CERO)
+            + max(_q(orden["descuento_promocion"]), CERO)
+        )
+        monto_orden_total = _q(orden["monto_total"])
+        asignado, es_pago_dividido = imputar_pagos_orden(
+            monto_orden_total,
+            orden["tipo_pago"],
+            pagos_por_orden.get(orden["id"], []),
+        )
+        if es_pago_dividido:
+            tiene_pagos_divididos = True
+        for codigo, monto_asignado in asignado.items():
+            detalle = {
+                "id": orden["id"],
+                "hora": hora_str,
+                "cliente": cliente,
+                "canal": canal,
+                "monto": _q(monto_asignado),
+                "monto_orden_total": monto_orden_total,
+                "descuento_total": descuento_total,
+                "tiene_descuento": descuento_total > CERO,
+                "es_pago_dividido": es_pago_dividido,
+            }
+            agrupado.setdefault(codigo, []).append((sort_dt, orden["id"], detalle))
+
+    codigos_ordenados = sorted(
+        agrupado.keys(),
+        key=lambda codigo: _orden_canonico(
+            codigo, Orden.PAGO_CHOICES, _ORDEN_CANONICO_PAGO
+        ),
+    )
+
+    desglose_pagos = []
+    for codigo in codigos_ordenados:
+        entradas = sorted(
+            agrupado[codigo], key=lambda entrada: (entrada[0], entrada[1])
+        )
+        ordenes = [entrada[2] for entrada in entradas]
+        total = _q(sum((o["monto"] for o in ordenes), CERO))
+        desglose_pagos.append(
+            {"tipo_pago": codigo, "cantidad": len(ordenes), "total": total, "ordenes": ordenes}
+        )
+
+    total_dia = _q(sum((fila["total"] for fila in desglose_pagos), CERO))
+    return {
+        "desglose_pagos": desglose_pagos,
+        "total_dia": total_dia,
+        "cantidad_total": len(ordenes_rows),
+        "tiene_pagos_divididos": tiene_pagos_divididos,
+    }
 
 
 def construir_desglose_periodo(ordenes_completadas, restaurante):

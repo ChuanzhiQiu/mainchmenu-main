@@ -45,6 +45,7 @@ from Menu.services.analisis_service import (
     construir_comparativa_anual,
     construir_desglose_periodo,
     construir_evolucion_delivery,
+    construir_resumen_dia_pagos,
     desglose_vacio,
     evolucion_delivery_vacia,
 )
@@ -4898,53 +4899,7 @@ def resumen_dia(request):
             fecha_seleccionada = hoy
     es_hoy = fecha_seleccionada == hoy
 
-    # Una sola consulta: agrupa por tipo de pago las órdenes completadas del día.
-    filas = (
-        Orden.objects
-        .filter(
-            restaurante=restaurante,
-            fecha=fecha_seleccionada,
-            estado=Orden.ESTADO_COMPLETADA,
-        )
-        .values('tipo_pago')
-        .annotate(
-            cantidad=Count('id'),
-            total=Coalesce(Sum('monto_total'), Decimal('0.00')),
-        )
-    )
-
-    SIN_ESPECIFICAR = "Sin especificar"
-    agrupado = {}
-    for fila in filas:
-        etiqueta = (fila['tipo_pago'] or '').strip() or SIN_ESPECIFICAR
-        acumulado = agrupado.setdefault(etiqueta, {"cantidad": 0, "total": Decimal('0.00')})
-        acumulado["cantidad"] += int(fila['cantidad'])
-        acumulado["total"] += fila['total'] or Decimal('0.00')
-
-    # Orden canónico: PAGO_CHOICES declarado, luego otros alfabético y "Sin especificar" al final.
-    orden_canonico = {code: idx for idx, (code, _label) in enumerate(Orden.PAGO_CHOICES)}
-    etiquetas_ordenadas = sorted(
-        (e for e in agrupado if e != SIN_ESPECIFICAR),
-        key=lambda e: (0, orden_canonico[e]) if e in orden_canonico else (1, e),
-    )
-    if SIN_ESPECIFICAR in agrupado:
-        etiquetas_ordenadas.append(SIN_ESPECIFICAR)
-
-    desglose_pagos = []
-    total_dia = Decimal('0.00')
-    cantidad_total = 0
-    for etiqueta in etiquetas_ordenadas:
-        datos = agrupado[etiqueta]
-        if datos["cantidad"] <= 0:
-            continue
-        monto = datos["total"].quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-        desglose_pagos.append({
-            "tipo_pago": etiqueta,
-            "cantidad": datos["cantidad"],
-            "total": monto,
-        })
-        total_dia += monto
-        cantidad_total += datos["cantidad"]
+    resumen = construir_resumen_dia_pagos(restaurante, fecha_seleccionada)
 
     return render(request, "Menu/resumen_dia.html", {
         "restaurante": restaurante,
@@ -4955,9 +4910,10 @@ def resumen_dia(request):
         "fecha_siguiente": (
             fecha_seleccionada + timedelta(days=1) if fecha_seleccionada < hoy else None
         ),
-        "desglose_pagos": desglose_pagos,
-        "total_dia": total_dia.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
-        "cantidad_total": cantidad_total,
+        "desglose_pagos": resumen["desglose_pagos"],
+        "total_dia": resumen["total_dia"],
+        "cantidad_total": resumen["cantidad_total"],
+        "tiene_pagos_divididos": resumen["tiene_pagos_divididos"],
     })
 
 
